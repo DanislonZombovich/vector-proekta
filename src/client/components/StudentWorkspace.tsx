@@ -395,7 +395,7 @@ export function StudentWorkspace({
           {stats.cheatingBlockedCount > 0 && (
             <span className="badge badge-warning">
               <ShieldAlert size={14} aria-hidden="true" />
-              Запросов «сделай за меня»: {stats.cheatingBlockedCount}
+              Запросов "сделай за меня": {stats.cheatingBlockedCount}
             </span>
           )}
         </div>
@@ -449,7 +449,7 @@ export function StudentWorkspace({
                 className={`btn btn-sm ${stageReadyHint ? 'btn-success' : ''}`}
                 onClick={() => handleStageSelect(nextStageDef.id, true)}
               >
-                К этапу «{nextStageDef.shortTitle}»
+                К этапу "{nextStageDef.shortTitle}"
                 <ArrowRight size={15} aria-hidden="true" />
               </button>
             ) : (
@@ -479,7 +479,7 @@ export function StudentWorkspace({
                   {msg.role === 'assistant' && msg.cheatingBlocked && (
                     <span className="badge badge-warning">
                       <ShieldAlert size={12} aria-hidden="true" />
-                      Готовый текст не выдан — переведено в вопрос
+                      Готовый текст не выдан - переведено в вопрос
                     </span>
                   )}
                   {msg.role === 'assistant' && msg.artifactUpdated && (
@@ -523,7 +523,7 @@ export function StudentWorkspace({
                 value={inputText}
                 onChange={(e) => setInputText(e.target.value)}
                 onKeyDown={handleChatKeyDown}
-                placeholder="Напиши свою мысль, ответ на вопрос или сомнение... (Enter — отправить, Shift+Enter — перенос)"
+                placeholder="Напиши свою мысль, ответ на вопрос или сомнение... (Enter - отправить, Shift+Enter - перенос)"
                 disabled={sending}
                 required
               />
@@ -936,7 +936,7 @@ export function StudentWorkspace({
                     rows={4}
                     value={bibliographyText}
                     onChange={(e) => setBibliographyText(e.target.value)}
-                    placeholder="1. Фамилия И. О. Название // Журнал. — 2024. — № 2..."
+                    placeholder="1. Фамилия И. О. Название // Журнал. - 2024. - № 2..."
                   />
                 </div>
                 <button
@@ -1037,12 +1037,12 @@ export function StudentWorkspace({
                     gap: '0.45rem',
                   }}
                 >
-                  <div><strong>Проблема:</strong> {draftArtifacts.problem || '—'}</div>
-                  <div><strong>Цель:</strong> {draftArtifacts.goal || '—'}</div>
-                  <div><strong>Гипотеза:</strong> {draftArtifacts.hypothesis || '—'}</div>
-                  <div><strong>Методика:</strong> {draftArtifacts.methodology || '—'}</div>
-                  <div><strong>Наблюдения:</strong> {draftArtifacts.findings || '—'}</div>
-                  <div><strong>Выводы:</strong> {draftArtifacts.conclusionsDraft || '—'}</div>
+                  <div><strong>Проблема:</strong> {draftArtifacts.problem || '-'}</div>
+                  <div><strong>Цель:</strong> {draftArtifacts.goal || '-'}</div>
+                  <div><strong>Гипотеза:</strong> {draftArtifacts.hypothesis || '-'}</div>
+                  <div><strong>Методика:</strong> {draftArtifacts.methodology || '-'}</div>
+                  <div><strong>Наблюдения:</strong> {draftArtifacts.findings || '-'}</div>
+                  <div><strong>Выводы:</strong> {draftArtifacts.conclusionsDraft || '-'}</div>
                 </div>
               </details>
             </div>

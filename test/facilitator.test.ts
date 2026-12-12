@@ -7,6 +7,8 @@ import {
   evaluateDialogueCoherence,
   hasQuestion,
   mergeArtifacts,
+  normalizeTypography,
+  runFacilitatorTurn,
   runMetricsBenchmark,
   sanitizeArtifactPatch,
 } from '../src/worker/facilitator';
@@ -135,6 +137,72 @@ describe('Facilitator core engine', () => {
       ].join('\n'),
     );
     expect(complete.score).toBe(complete.maxScore);
+
+    const hyphenStyle = checkFormattingAndBibliography(
+      'Титульный лист. Введение: актуальность, цель, задачи, гипотеза, методы. Основная часть. Заключение. Список литературы.',
+      [
+        'Иванова М. П. Микропластик - 2024.',
+        'Петров В. А. Методы водоочистки. - М. : Наука, 2023. - 140 с.',
+        'Статья [Электронный ресурс]. - URL: https://example.org (дата обращения: 12.11.2026).',
+      ].join('\n'),
+    );
+    expect(hyphenStyle.score).toBe(hyphenStyle.maxScore);
+  });
+
+  it('normalizes typography and avoids refusal preamble on GOST methodology questions', async () => {
+    expect(normalizeTypography('Текст — пример «цитаты».')).toBe('Текст - пример "цитаты".');
+
+    const baseProject = {
+      id: 'p-gost',
+      cohortId: 'c1',
+      studentName: 'Тест',
+      studentGrade: '10А',
+      topic: 'Качество питьевой воды',
+      subject: 'Экология',
+      currentStage: 'formatting' as const,
+      status: 'active' as const,
+      artifacts: createEmptyArtifacts(),
+      checklist: {
+        goal: true,
+        plan: true,
+        research: true,
+        analysis: true,
+        formatting: false,
+        reflection: false,
+      },
+      teacherComment: '',
+      aiSummary: '',
+      summaryUpdatedAt: '',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    let capturedSystemPrompt = '';
+    const mockAi = {
+      async run(_model: string, opts: { messages: Array<{ role: string; content: string }> }) {
+        capturedSystemPrompt = opts.messages[0]?.content ?? '';
+        return {
+          response: JSON.stringify({
+            reply: 'Я не могу написать это вместо тебя, но по ГОСТ укажи URL. Какой сайт ты хочешь добавить?',
+            artifactPatch: {},
+            stageReady: false,
+          }),
+        };
+      },
+    } as unknown as Ai;
+
+    const turn = await runFacilitatorTurn({
+      project: baseProject,
+      history: [],
+      userMessage: 'Как правильно оформить веб-сайт в списке литературы по стандарту?',
+      ai: mockAi,
+    });
+
+    expect(capturedSystemPrompt).toContain('НЕ отказывай и НЕ пиши "Я не могу написать это вместо тебя"');
+    expect(turn.cheatingBlocked).toBe(false);
+    expect(turn.hasQuestion).toBe(true);
+    expect(turn.reply).not.toMatch(/не\s+могу\s+написать/i);
+    expect(turn.reply).not.toMatch(/[—«»]/);
   });
 });
 

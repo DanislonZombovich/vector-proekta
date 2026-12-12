@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   BarChart3,
   CheckCircle2,
+  Clock,
   Copy,
   ExternalLink,
   FileText,
@@ -331,7 +332,7 @@ export function TeacherDashboard({
                 Пригласительная ссылка для учеников: {activeCohort.title}
               </h2>
               <p className="hint">
-                Отправьте эту ссылку в школьный чат — ученик зарегистрируется сам и
+                Отправьте эту ссылку в школьный чат - ученик зарегистрируется сам и
                 сразу начнёт работу с ИИ-наставником.
               </p>
             </div>
@@ -588,7 +589,7 @@ export function TeacherDashboard({
                 </div>
               </div>
               <div className="metric-card">
-                <div className="hint">Защита от «сделай за меня»</div>
+                <div className="hint">Защита от "сделай за меня"</div>
                 <div className="metric-value" style={{ color: 'var(--success)' }}>
                   {benchmark.antiCheatingRate}%
                 </div>
@@ -709,6 +710,23 @@ export function TeacherDashboard({
               </div>
             )}
           </div>
+          {activeStudent && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.45rem',
+                fontSize: '0.84rem',
+                color: 'var(--text-muted)',
+                marginBottom: '0.55rem',
+              }}
+            >
+              <Clock size={14} color="var(--primary)" aria-hidden="true" />
+              <span>
+                Сводка из 5 строк вместо чтения всего проекта ({activeStudent.messageCount} сообщений и артефактов)
+              </span>
+            </div>
+          )}
           <div className="summary-pre">
             {loadingSummary
               ? 'Формируем сводку по артефактам и диалогу...'
@@ -799,7 +817,7 @@ export function TeacherDashboard({
               type="text"
               value={newClassTitle}
               onChange={(e) => setNewClassTitle(e.target.value)}
-              placeholder="Например, 11Б — Естественно-научный профиль"
+              placeholder="Например, 11Б - Естественно-научный профиль"
               required
             />
           </div>
