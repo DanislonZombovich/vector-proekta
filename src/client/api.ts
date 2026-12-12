@@ -1,6 +1,7 @@
 import {
   BenchmarkReport,
   CohortRecord,
+  CoherenceJudgeResult,
   FormattingCheckResult,
   MessageRecord,
   PlatformMetricsOverview,
@@ -89,10 +90,16 @@ export function sendFacilitatorMessage(
   projectId: string,
   message: string,
 ): Promise<{
+  userMessage: MessageRecord;
   assistantMessage: MessageRecord;
   artifacts: ProjectArtifacts;
   checklist: StageChecklist;
   stageReady: boolean;
+  stats: {
+    questionRate: number;
+    cheatingBlockedCount: number;
+    groundedCount: number;
+  };
 }> {
   return requestJson(`/api/projects/${encodeURIComponent(projectId)}/chat`, {
     method: 'POST',
@@ -171,6 +178,15 @@ export function saveTeacherComment(
       method: 'POST',
       body: JSON.stringify({ comment }),
     },
+  );
+}
+
+export function evaluateProjectCoherence(
+  projectId: string,
+): Promise<{ evaluation: CoherenceJudgeResult }> {
+  return requestJson(
+    `/api/projects/${encodeURIComponent(projectId)}/evaluate-coherence`,
+    { method: 'POST' },
   );
 }
 

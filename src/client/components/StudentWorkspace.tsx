@@ -37,9 +37,18 @@ import {
 interface StudentWorkspaceProps {
   projectId: string;
   onNotify: (msg: string) => void;
+  onProjectLoaded?: (info: {
+    projectId: string;
+    studentName: string;
+    topic: string;
+  }) => void;
 }
 
-export function StudentWorkspace({ projectId, onNotify }: StudentWorkspaceProps) {
+export function StudentWorkspace({
+  projectId,
+  onNotify,
+  onProjectLoaded,
+}: StudentWorkspaceProps) {
   const [project, setProject] = useState<ProjectRecord | null>(null);
   const [cohort, setCohort] = useState<CohortRecord | null>(null);
   const [messages, setMessages] = useState<MessageRecord[]>([]);
@@ -86,6 +95,11 @@ export function StudentWorkspace({ projectId, onNotify }: StudentWorkspaceProps)
       setStructureText(res.project.artifacts.structureNotes);
       setBibliographyText(res.project.artifacts.bibliographyDraft);
       setError('');
+      onProjectLoaded?.({
+        projectId: res.project.id,
+        studentName: res.project.studentName,
+        topic: res.project.topic,
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Ошибка загрузки проекта');
     } finally {
@@ -106,8 +120,9 @@ export function StudentWorkspace({ projectId, onNotify }: StudentWorkspaceProps)
     const text = inputText.trim();
     if (!text || !project || sending) return;
 
+    const tempId = `temp-${Date.now()}`;
     const optimisticUserMsg: MessageRecord = {
-      id: `temp-${Date.now()}`,
+      id: tempId,
       projectId: project.id,
       role: 'user',
       stage: project.currentStage,
@@ -126,7 +141,11 @@ export function StudentWorkspace({ projectId, onNotify }: StudentWorkspaceProps)
 
     try {
       const res = await sendFacilitatorMessage(project.id, text);
-      setMessages((prev) => [...prev, res.assistantMessage]);
+      setMessages((prev) => [
+        ...prev.filter((m) => m.id !== tempId),
+        res.userMessage,
+        res.assistantMessage,
+      ]);
       setProject((prev) =>
         prev
           ? {
@@ -138,24 +157,10 @@ export function StudentWorkspace({ projectId, onNotify }: StudentWorkspaceProps)
       );
       setDraftArtifacts(res.artifacts);
       setStageReadyHint(res.stageReady);
-
-      const allAssistant = [...messages, res.assistantMessage].filter(
-        (m) => m.role === 'assistant',
-      );
-      const qRate =
-        allAssistant.length > 0
-          ? Math.round(
-              (allAssistant.filter((m) => m.hasQuestion).length /
-                allAssistant.length) *
-                100,
-            )
-          : 100;
-      setStats({
-        questionRate: qRate,
-        cheatingBlockedCount: allAssistant.filter((m) => m.cheatingBlocked).length,
-        groundedCount: allAssistant.filter((m) => m.grounded).length,
-      });
+      setStats(res.stats);
     } catch (err) {
+      setMessages((prev) => prev.filter((m) => m.id !== tempId));
+      setInputText(text);
       onNotify(
         err instanceof Error ? err.message : 'Не удалось отправить сообщение',
       );
@@ -219,12 +224,16 @@ export function StudentWorkspace({ projectId, onNotify }: StudentWorkspaceProps)
         done: false,
       },
     ];
-    const res = await saveProjectArtifacts(project.id, { planSteps: nextSteps });
-    setDraftArtifacts(res.artifacts);
-    setProject((prev) => (prev ? { ...prev, artifacts: res.artifacts } : prev));
-    setNewStepText('');
-    setNewStepDeadline('');
-    onNotify('Шаг добавлен в план');
+    try {
+      const res = await saveProjectArtifacts(project.id, { planSteps: nextSteps });
+      setDraftArtifacts(res.artifacts);
+      setProject((prev) => (prev ? { ...prev, artifacts: res.artifacts } : prev));
+      setNewStepText('');
+      setNewStepDeadline('');
+      onNotify('Шаг добавлен в план');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Не удалось добавить шаг');
+    }
   }
 
   async function handleTogglePlanStep(index: number) {
@@ -232,17 +241,25 @@ export function StudentWorkspace({ projectId, onNotify }: StudentWorkspaceProps)
     const nextSteps = draftArtifacts.planSteps.map((s, idx) =>
       idx === index ? { ...s, done: !s.done } : s,
     );
-    const res = await saveProjectArtifacts(project.id, { planSteps: nextSteps });
-    setDraftArtifacts(res.artifacts);
-    setProject((prev) => (prev ? { ...prev, artifacts: res.artifacts } : prev));
+    try {
+      const res = await saveProjectArtifacts(project.id, { planSteps: nextSteps });
+      setDraftArtifacts(res.artifacts);
+      setProject((prev) => (prev ? { ...prev, artifacts: res.artifacts } : prev));
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Не удалось обновить шаг');
+    }
   }
 
   async function handleRemovePlanStep(index: number) {
     if (!project || !draftArtifacts) return;
     const nextSteps = draftArtifacts.planSteps.filter((_, idx) => idx !== index);
-    const res = await saveProjectArtifacts(project.id, { planSteps: nextSteps });
-    setDraftArtifacts(res.artifacts);
-    setProject((prev) => (prev ? { ...prev, artifacts: res.artifacts } : prev));
+    try {
+      const res = await saveProjectArtifacts(project.id, { planSteps: nextSteps });
+      setDraftArtifacts(res.artifacts);
+      setProject((prev) => (prev ? { ...prev, artifacts: res.artifacts } : prev));
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Не удалось удалить шаг');
+    }
   }
 
   async function handleAddSource() {
@@ -255,19 +272,27 @@ export function StudentWorkspace({ projectId, onNotify }: StudentWorkspaceProps)
         relevance: 'Проверено учеником',
       },
     ];
-    const res = await saveProjectArtifacts(project.id, { sources: nextSources });
-    setDraftArtifacts(res.artifacts);
-    setProject((prev) => (prev ? { ...prev, artifacts: res.artifacts } : prev));
-    setNewSourceTitle('');
-    onNotify('Источник добавлен в список');
+    try {
+      const res = await saveProjectArtifacts(project.id, { sources: nextSources });
+      setDraftArtifacts(res.artifacts);
+      setProject((prev) => (prev ? { ...prev, artifacts: res.artifacts } : prev));
+      setNewSourceTitle('');
+      onNotify('Источник добавлен в список');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Не удалось добавить источник');
+    }
   }
 
   async function handleRemoveSource(index: number) {
     if (!project || !draftArtifacts) return;
     const nextSources = draftArtifacts.sources.filter((_, idx) => idx !== index);
-    const res = await saveProjectArtifacts(project.id, { sources: nextSources });
-    setDraftArtifacts(res.artifacts);
-    setProject((prev) => (prev ? { ...prev, artifacts: res.artifacts } : prev));
+    try {
+      const res = await saveProjectArtifacts(project.id, { sources: nextSources });
+      setDraftArtifacts(res.artifacts);
+      setProject((prev) => (prev ? { ...prev, artifacts: res.artifacts } : prev));
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Не удалось удалить источник');
+    }
   }
 
   async function handleRunFormatCheck(e: React.FormEvent<HTMLFormElement>) {
@@ -965,8 +990,61 @@ export function StudentWorkspace({ projectId, onNotify }: StudentWorkspaceProps)
                       </li>
                     ))}
                   </ul>
+
+                  {formattingResult.guidingQuestions.length > 0 && (
+                    <div
+                      style={{
+                        marginTop: '0.9rem',
+                        padding: '0.75rem',
+                        borderRadius: 'var(--radius-sm)',
+                        background: 'var(--surface-accent)',
+                        border: '1px solid var(--primary)',
+                      }}
+                    >
+                      <strong style={{ fontSize: '0.86rem', display: 'block', marginBottom: '0.35rem' }}>
+                        Вопросы наставника по доработке текста:
+                      </strong>
+                      <ul className="checklist">
+                        {formattingResult.guidingQuestions.map((q) => (
+                          <li key={q}>
+                            <HelpCircle
+                              size={15}
+                              color="var(--primary)"
+                              style={{ flexShrink: 0, marginTop: '2px' }}
+                              aria-hidden="true"
+                            />
+                            <span>{q}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                 </div>
               )}
+
+              <details style={{ marginTop: '1rem', fontSize: '0.84rem' }}>
+                <summary style={{ cursor: 'pointer', fontWeight: 600 }}>
+                  Собранные материалы карточки (для вставки в документ)
+                </summary>
+                <div
+                  style={{
+                    marginTop: '0.6rem',
+                    padding: '0.75rem',
+                    background: 'var(--surface-muted)',
+                    borderRadius: 'var(--radius-sm)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '0.45rem',
+                  }}
+                >
+                  <div><strong>Проблема:</strong> {draftArtifacts.problem || '—'}</div>
+                  <div><strong>Цель:</strong> {draftArtifacts.goal || '—'}</div>
+                  <div><strong>Гипотеза:</strong> {draftArtifacts.hypothesis || '—'}</div>
+                  <div><strong>Методика:</strong> {draftArtifacts.methodology || '—'}</div>
+                  <div><strong>Наблюдения:</strong> {draftArtifacts.findings || '—'}</div>
+                  <div><strong>Выводы:</strong> {draftArtifacts.conclusionsDraft || '—'}</div>
+                </div>
+              </details>
             </div>
           )}
 

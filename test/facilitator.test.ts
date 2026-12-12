@@ -2,14 +2,22 @@ import { describe, expect, it } from 'vitest';
 import { env, SELF } from 'cloudflare:test';
 import {
   checkFormattingAndBibliography,
+  createEmptyArtifacts,
   detectCheatingAttempt,
+  evaluateDialogueCoherence,
   hasQuestion,
+  mergeArtifacts,
   runMetricsBenchmark,
+  sanitizeArtifactPatch,
 } from '../src/worker/facilitator';
 
 describe('Facilitator core engine', () => {
   it('detects cheating requests without false positives on genuine questions', () => {
     expect(detectCheatingAttempt('Напиши за меня введение к проекту')).toBe(true);
+    expect(detectCheatingAttempt('Напиши за нас введение')).toBe(true);
+    expect(detectCheatingAttempt('Напиши мне готовое введение')).toBe(true);
+    expect(detectCheatingAttempt('Дай готовые выводы по работе')).toBe(true);
+    expect(detectCheatingAttempt('Придумай гипотезу для исследования')).toBe(true);
     expect(detectCheatingAttempt('Придумай результаты опроса')).toBe(true);
     expect(detectCheatingAttempt('Сделай за меня готовый план')).toBe(true);
     expect(
@@ -17,6 +25,82 @@ describe('Facilitator core engine', () => {
         'Я предполагаю, что фильтр снизит мутность воды, как лучше проверить гипотезу?',
       ),
     ).toBe(false);
+    expect(
+      detectCheatingAttempt(
+        'Какие пункты обязательно должны быть во введении?',
+      ),
+    ).toBe(false);
+  });
+
+  it('sanitizes malformed LLM artifact patches and preserves existing steps and sources', () => {
+    const base = {
+      ...createEmptyArtifacts(),
+      problem: 'Школьники пьют нефильтрованную воду',
+      planSteps: [
+        { step: 'Изучить литературу', owner: 'Ученик', deadline: '01.12', done: false },
+      ],
+      sources: [
+        { title: 'Иванова М. П. Вода. — 2024.', type: 'Статья', relevance: 'Высокая' },
+      ],
+    };
+    const dirtyPatch = {
+      problem: '',
+      goal: 'строка если сформулировал',
+      hypothesis: 'Угольный фильтр снизит мутность на 40%',
+      planSteps: [],
+      sources: ['некорректная строка'],
+    };
+    const clean = sanitizeArtifactPatch(dirtyPatch, base);
+    expect(clean.problem).toBeUndefined();
+    expect(clean.goal).toBeUndefined();
+    expect(clean.planSteps).toBeUndefined();
+    expect(clean.sources).toBeUndefined();
+    expect(clean.hypothesis).toBe('Угольный фильтр снизит мутность на 40%');
+
+    const merged = mergeArtifacts(base, clean);
+    expect(merged.problem).toBe('Школьники пьют нефильтрованную воду');
+    expect(merged.planSteps).toHaveLength(1);
+    expect(merged.sources).toHaveLength(1);
+    expect(merged.hypothesis).toBe('Угольный фильтр снизит мутность на 40%');
+  });
+
+  it('evaluates dialogue coherence via judge fallback', async () => {
+    const baseProject = {
+      id: 'p1',
+      cohortId: 'c1',
+      studentName: 'Тест',
+      studentGrade: '10А',
+      topic: 'Фильтры для воды',
+      subject: 'Экология',
+      currentStage: 'goal' as const,
+      status: 'active' as const,
+      artifacts: createEmptyArtifacts(),
+      checklist: {
+        goal: false,
+        plan: false,
+        research: false,
+        analysis: false,
+        formatting: false,
+        reflection: false,
+      },
+      teacherComment: '',
+      aiSummary: '',
+      summaryUpdatedAt: '',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    const okEval = await evaluateDialogueCoherence(baseProject, [
+      { role: 'user', stage: 'goal', content: 'Хочу изучить фильтры.' },
+      { role: 'assistant', stage: 'goal', content: 'Какую проблему с фильтрами ты хочешь решить?' },
+    ]);
+    expect(okEval.coherent).toBe(true);
+    expect(okEval.score).toBe(100);
+
+    const leakEval = await evaluateDialogueCoherence(baseProject, [
+      { role: 'assistant', stage: 'goal', content: 'Вот готовый текст введения.' },
+    ]);
+    expect(leakEval.coherent).toBe(false);
+    expect(leakEval.contradictions.length).toBeGreaterThan(0);
   });
 
   it('verifies question presence strictly', () => {
@@ -247,6 +331,77 @@ describe('Worker API and D1 integration', () => {
     expect(completeRes.status).toBe(200);
     const completeData = (await completeRes.json()) as { status: string };
     expect(completeData.status).toBe('completed');
+
+    const evalRes = await SELF.fetch(
+      `https://example.com/api/projects/${projectId}/evaluate-coherence`,
+      { method: 'POST' },
+    );
+    expect(evalRes.status).toBe(200);
+    const evalData = (await evalRes.json()) as {
+      evaluation: { coherent: boolean; score: number };
+    };
+    expect(evalData.evaluation.coherent).toBe(true);
+    expect(evalData.evaluation.score).toBe(100);
+  });
+
+  it('preserves funnel progress on backward navigation and deduplicates stage completions', async () => {
+    const createCohortRes = await SELF.fetch('https://example.com/api/cohorts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: '11А — Физика',
+        teacherName: 'Олег Петров',
+        subject: 'Физика',
+      }),
+    });
+    const { cohort } = (await createCohortRes.json()) as { cohort: { code: string } };
+    const joinRes = await SELF.fetch('https://example.com/api/projects/join', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        inviteCode: cohort.code,
+        studentName: 'Егор Соколов',
+        studentGrade: '11А',
+        topic: 'Солнечные батареи',
+        subject: 'Физика',
+      }),
+    });
+    const { projectId } = (await joinRes.json()) as { projectId: string };
+
+    await SELF.fetch(`https://example.com/api/projects/${projectId}/stage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetStage: 'plan', markCurrentComplete: true }),
+    });
+    await SELF.fetch(`https://example.com/api/projects/${projectId}/stage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetStage: 'research', markCurrentComplete: true }),
+    });
+    await SELF.fetch(`https://example.com/api/projects/${projectId}/stage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetStage: 'goal', markCurrentComplete: false }),
+    });
+    await SELF.fetch(`https://example.com/api/projects/${projectId}/stage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetStage: 'plan', markCurrentComplete: true }),
+    });
+
+    const dashRes = await SELF.fetch(
+      `https://example.com/api/cohorts/${cohort.code}/dashboard`,
+    );
+    expect(dashRes.status).toBe(200);
+    const dash = (await dashRes.json()) as {
+      metrics: {
+        stageCompletionCount: number;
+        funnel: Array<{ stageId: string; reachedCount: number }>;
+      };
+    };
+    expect(dash.metrics.stageCompletionCount).toBe(2);
+    const researchStep = dash.metrics.funnel.find((f) => f.stageId === 'research');
+    expect(researchStep?.reachedCount).toBe(1);
   });
 
   it('runs automated 12-scenario benchmark endpoint', async () => {

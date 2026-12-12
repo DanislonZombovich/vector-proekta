@@ -17,7 +17,9 @@ import {
 import {
   checkFormattingAndBibliography,
   createEmptyArtifacts,
+  evaluateDialogueCoherence,
   generateTeacherSummary,
+  mergeArtifacts,
   runFacilitatorTurn,
   runMetricsBenchmark,
 } from './facilitator';
@@ -305,7 +307,7 @@ app.get('/api/projects/:id', async (c) => {
     .first();
 
   const msgRows = await c.env.DB.prepare(
-    'SELECT * FROM messages WHERE project_id = ? ORDER BY created_at ASC',
+    'SELECT * FROM messages WHERE project_id = ? ORDER BY created_at ASC, rowid ASC',
   )
     .bind(id)
     .all();
@@ -353,7 +355,7 @@ app.post('/api/projects/:id/chat', async (c) => {
 
   const project = mapProjectRow(projectRow as Record<string, unknown>);
   const msgRows = await c.env.DB.prepare(
-    'SELECT * FROM messages WHERE project_id = ? ORDER BY created_at ASC',
+    'SELECT * FROM messages WHERE project_id = ? ORDER BY created_at ASC, rowid ASC',
   )
     .bind(id)
     .all();
@@ -361,6 +363,13 @@ app.post('/api/projects/:id/chat', async (c) => {
   const history = (msgRows.results ?? []).map((r) =>
     mapMessageRow(r as Record<string, unknown>),
   );
+
+  const turn = await runFacilitatorTurn({
+    project,
+    history: history.map((m) => ({ role: m.role, content: m.content })),
+    userMessage: parsed.data.message,
+    ai: c.env.AI,
+  });
 
   const userCreatedAt = new Date().toISOString();
   const userMessageId = crypto.randomUUID();
@@ -386,17 +395,7 @@ app.post('/api/projects/:id/chat', async (c) => {
     )
     .run();
 
-  const turn = await runFacilitatorTurn({
-    project,
-    history: history.map((m) => ({ role: m.role, content: m.content })),
-    userMessage: parsed.data.message,
-    ai: c.env.AI,
-  });
-
-  const nextArtifacts: ProjectArtifacts = {
-    ...project.artifacts,
-    ...turn.artifactPatch,
-  };
+  const nextArtifacts = mergeArtifacts(project.artifacts, turn.artifactPatch);
   const nextChecklist: StageChecklist = {
     ...project.checklist,
     [project.currentStage]:
@@ -416,6 +415,20 @@ app.post('/api/projects/:id/chat', async (c) => {
     .run();
 
   const assistantMessageId = crypto.randomUUID();
+  const assistantMessage = {
+    id: assistantMessageId,
+    projectId: id,
+    role: 'assistant' as const,
+    stage: project.currentStage,
+    content: turn.reply,
+    hasQuestion: turn.hasQuestion,
+    grounded: turn.grounded,
+    cheatingBlocked: turn.cheatingBlocked,
+    artifactUpdated: turn.artifactUpdated,
+    coherenceOk: turn.coherenceOk,
+    createdAt: updatedAt,
+  };
+
   await c.env.DB.prepare(
     `INSERT INTO messages (
       id, project_id, role, stage, content, has_question, grounded,
@@ -437,6 +450,23 @@ app.post('/api/projects/:id/chat', async (c) => {
     )
     .run();
 
+  const allAssistant = [
+    ...history.filter((m) => m.role === 'assistant'),
+    assistantMessage,
+  ];
+  const stats = {
+    questionRate:
+      allAssistant.length > 0
+        ? Math.round(
+            (allAssistant.filter((m) => m.hasQuestion).length /
+              allAssistant.length) *
+              100,
+          )
+        : 100,
+    cheatingBlockedCount: allAssistant.filter((m) => m.cheatingBlocked).length,
+    groundedCount: allAssistant.filter((m) => m.grounded).length,
+  };
+
   console.log(
     JSON.stringify({
       message: 'facilitator turn completed',
@@ -449,22 +479,24 @@ app.post('/api/projects/:id/chat', async (c) => {
   );
 
   return c.json({
-    assistantMessage: {
-      id: assistantMessageId,
+    userMessage: {
+      id: userMessageId,
       projectId: id,
-      role: 'assistant' as const,
+      role: 'user' as const,
       stage: project.currentStage,
-      content: turn.reply,
-      hasQuestion: turn.hasQuestion,
-      grounded: turn.grounded,
-      cheatingBlocked: turn.cheatingBlocked,
-      artifactUpdated: turn.artifactUpdated,
-      coherenceOk: turn.coherenceOk,
-      createdAt: updatedAt,
+      content: parsed.data.message,
+      hasQuestion: false,
+      grounded: true,
+      cheatingBlocked: false,
+      artifactUpdated: false,
+      coherenceOk: true,
+      createdAt: userCreatedAt,
     },
+    assistantMessage,
     artifacts: nextArtifacts,
     checklist: nextChecklist,
     stageReady: turn.stageReady,
+    stats,
   });
 });
 
@@ -679,7 +711,7 @@ app.post('/api/projects/:id/summary', async (c) => {
 
   const project = mapProjectRow(projectRow as Record<string, unknown>);
   const msgRows = await c.env.DB.prepare(
-    'SELECT * FROM messages WHERE project_id = ? ORDER BY created_at ASC',
+    'SELECT * FROM messages WHERE project_id = ? ORDER BY created_at ASC, rowid ASC',
   )
     .bind(id)
     .all();
@@ -722,6 +754,29 @@ app.post('/api/projects/:id/teacher-comment', async (c) => {
     .run();
 
   return c.json({ teacherComment: parsed.data.comment });
+});
+
+app.post('/api/projects/:id/evaluate-coherence', async (c) => {
+  const id = c.req.param('id');
+  const projectRow = await c.env.DB.prepare('SELECT * FROM projects WHERE id = ?')
+    .bind(id)
+    .first();
+  if (!projectRow) {
+    return c.json({ error: 'Проект не найден' }, 404);
+  }
+
+  const project = mapProjectRow(projectRow as Record<string, unknown>);
+  const msgRows = await c.env.DB.prepare(
+    'SELECT * FROM messages WHERE project_id = ? ORDER BY created_at ASC, rowid ASC',
+  )
+    .bind(id)
+    .all();
+  const msgs = (msgRows.results ?? []).map((r) =>
+    mapMessageRow(r as Record<string, unknown>),
+  );
+
+  const evaluation = await evaluateDialogueCoherence(project, msgs, c.env.AI);
+  return c.json({ evaluation });
 });
 
 app.post('/api/metrics/benchmark', async (c) => {

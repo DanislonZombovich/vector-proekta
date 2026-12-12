@@ -282,6 +282,14 @@ export interface BenchmarkReport {
   cases: BenchmarkCaseResult[];
 }
 
+export interface CoherenceJudgeResult {
+  coherent: boolean;
+  score: number;
+  contradictions: string[];
+  verdict: string;
+  usedModel: string;
+}
+
 export const FORMATTING_STANDARD_RULES = {
   requiredSections: [
     { key: 'title', label: 'Титульный лист', keywords: ['титульн', 'тема', 'автор', 'руководител'] },

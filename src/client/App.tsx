@@ -34,10 +34,34 @@ function parseInitialRoute(): AppRoute {
   return { kind: 'landing' };
 }
 
+export interface SavedStudentProject {
+  projectId: string;
+  studentName: string;
+  topic: string;
+}
+
 export function App() {
   const [route, setRoute] = useState<AppRoute>(() => parseInitialRoute());
   const [toast, setToast] = useState('');
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
+  const [savedProject, setSavedProject] = useState<SavedStudentProject | null>(
+    () => {
+      try {
+        const raw = window.localStorage.getItem('vp-last-project');
+        if (!raw) return null;
+        const parsed = JSON.parse(raw) as Partial<SavedStudentProject>;
+        if (parsed.projectId && parsed.topic) {
+          return {
+            projectId: parsed.projectId,
+            studentName: parsed.studentName ?? 'Ученик',
+            topic: parsed.topic,
+          };
+        }
+      } catch {
+      }
+      return null;
+    },
+  );
 
   useEffect(() => {
     const saved = window.localStorage.getItem('vp-theme');
@@ -164,10 +188,14 @@ export function App() {
       <main id="main-content" className="main-container" tabIndex={-1}>
         {route.kind === 'landing' && (
           <LandingView
+            savedProject={savedProject}
             onOpenJoin={(code) => navigate({ kind: 'join', code })}
             onOpenTeacher={() => navigate({ kind: 'teacher' })}
             onOpenDemoStudent={() =>
               navigate({ kind: 'student', projectId: 'proj-ivan' })
+            }
+            onResumeProject={(projectId) =>
+              navigate({ kind: 'student', projectId })
             }
           />
         )}
@@ -184,6 +212,15 @@ export function App() {
           <StudentWorkspace
             projectId={route.projectId}
             onNotify={setToast}
+            onProjectLoaded={(info) => {
+              if (!info.projectId.startsWith('proj-')) {
+                setSavedProject(info);
+                try {
+                  window.localStorage.setItem('vp-last-project', JSON.stringify(info));
+                } catch {
+                }
+              }
+            }}
           />
         )}
 

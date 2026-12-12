@@ -9,16 +9,22 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 
+import type { SavedStudentProject } from '../App';
+
 interface LandingViewProps {
+  savedProject?: SavedStudentProject | null;
   onOpenJoin: (inviteCode: string) => void;
   onOpenTeacher: () => void;
   onOpenDemoStudent: () => void;
+  onResumeProject?: (projectId: string) => void;
 }
 
 export function LandingView({
+  savedProject,
   onOpenJoin,
   onOpenTeacher,
   onOpenDemoStudent,
+  onResumeProject,
 }: LandingViewProps) {
   const [inviteCode, setInviteCode] = useState('DEMO-10A');
 
@@ -65,6 +71,16 @@ export function LandingView({
               <MessageSquareMore size={18} aria-hidden="true" />
               Открыть проект ученика (демо)
             </button>
+            {savedProject && onResumeProject && (
+              <button
+                type="button"
+                className="btn btn-success"
+                onClick={() => onResumeProject(savedProject.projectId)}
+              >
+                <ArrowRight size={18} aria-hidden="true" />
+                Продолжить: {savedProject.topic.slice(0, 32)}
+              </button>
+            )}
           </div>
         </div>
 

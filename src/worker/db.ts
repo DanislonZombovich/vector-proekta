@@ -539,14 +539,65 @@ export async function getCohortDashboardData(
   students: StudentDashboardRow[];
   metrics: PlatformMetricsOverview;
 }> {
-  const projectRows = await db
-    .prepare('SELECT * FROM projects WHERE cohort_id = ? ORDER BY updated_at DESC')
-    .bind(cohortId)
-    .all();
+  const [projectRows, allMsgRows, transitionRows] = await Promise.all([
+    db
+      .prepare('SELECT * FROM projects WHERE cohort_id = ? ORDER BY updated_at DESC')
+      .bind(cohortId)
+      .all(),
+    db
+      .prepare(
+        `SELECT m.* FROM messages m
+         INNER JOIN projects p ON p.id = m.project_id
+         WHERE p.cohort_id = ?
+         ORDER BY m.created_at ASC, m.rowid ASC`,
+      )
+      .bind(cohortId)
+      .all(),
+    db
+      .prepare(
+        `SELECT st.project_id, st.from_stage, st.to_stage, st.completed
+         FROM stage_transitions st
+         INNER JOIN projects p ON p.id = st.project_id
+         WHERE p.cohort_id = ?`,
+      )
+      .bind(cohortId)
+      .all(),
+  ]);
 
   const projects = (projectRows.results ?? []).map((r) =>
     mapProjectRow(r as Record<string, unknown>),
   );
+
+  const msgsByProject = new Map<string, MessageRecord[]>();
+  for (const r of allMsgRows.results ?? []) {
+    const msg = mapMessageRow(r as Record<string, unknown>);
+    const list = msgsByProject.get(msg.projectId);
+    if (list) {
+      list.push(msg);
+    } else {
+      msgsByProject.set(msg.projectId, [msg]);
+    }
+  }
+
+  const transitionsByProject = new Map<
+    string,
+    Array<{ fromStage: StageId; toStage: StageId; completed: boolean }>
+  >();
+  for (const r of transitionRows.results ?? []) {
+    const row = r as Record<string, unknown>;
+    const projectId = String(row.project_id);
+    const entry = {
+      fromStage: String(row.from_stage) as StageId,
+      toStage: String(row.to_stage) as StageId,
+      completed: Boolean(Number(row.completed)),
+    };
+    const list = transitionsByProject.get(projectId);
+    if (list) {
+      list.push(entry);
+    } else {
+      transitionsByProject.set(projectId, [entry]);
+    }
+  }
 
   const students: StudentDashboardRow[] = [];
   let totalAssistantMessages = 0;
@@ -554,15 +605,11 @@ export async function getCohortDashboardData(
   let totalGroundedMessages = 0;
   let totalCoherenceOk = 0;
   let totalCheatingBlocked = 0;
+  let totalCompletedStages = 0;
+  const maxStageByProject = new Map<string, number>();
 
   for (const project of projects) {
-    const msgRows = await db
-      .prepare('SELECT * FROM messages WHERE project_id = ? ORDER BY created_at ASC')
-      .bind(project.id)
-      .all();
-    const msgs = (msgRows.results ?? []).map((r) =>
-      mapMessageRow(r as Record<string, unknown>),
-    );
+    const msgs = msgsByProject.get(project.id) ?? [];
     const assistantMsgs = msgs.filter((m) => m.role === 'assistant');
     const assistantCount = assistantMsgs.length;
     const questionCount = assistantMsgs.filter((m) => m.hasQuestion).length;
@@ -575,6 +622,30 @@ export async function getCohortDashboardData(
     totalGroundedMessages += groundedCount;
     totalCoherenceOk += coherenceCount;
     totalCheatingBlocked += cheatingBlockedCount;
+
+    const completedStageSet = new Set<StageId>();
+    let maxIdx = STAGE_INDEX[project.currentStage] ?? 0;
+    if (project.status === 'completed') {
+      maxIdx = STAGES.length - 1;
+    }
+    for (const s of STAGES) {
+      if (project.checklist[s.id]) {
+        completedStageSet.add(s.id);
+        maxIdx = Math.max(maxIdx, STAGE_INDEX[s.id]);
+      }
+    }
+    for (const tr of transitionsByProject.get(project.id) ?? []) {
+      maxIdx = Math.max(
+        maxIdx,
+        STAGE_INDEX[tr.fromStage] ?? 0,
+        STAGE_INDEX[tr.toStage] ?? 0,
+      );
+      if (tr.completed) {
+        completedStageSet.add(tr.fromStage);
+      }
+    }
+    maxStageByProject.set(project.id, maxIdx);
+    totalCompletedStages += completedStageSet.size;
 
     const questionRate =
       assistantCount > 0 ? Math.round((questionCount / assistantCount) * 100) : 100;
@@ -607,19 +678,10 @@ export async function getCohortDashboardData(
     });
   }
 
-  const transitionRow = await db
-    .prepare(
-      `SELECT COUNT(*) AS cnt FROM stage_transitions st
-       JOIN projects p ON p.id = st.project_id
-       WHERE p.cohort_id = ? AND st.completed = 1`,
-    )
-    .bind(cohortId)
-    .first();
-
   const totalProjects = projects.length;
   const funnel: FunnelStepMetric[] = STAGES.map((stage, idx) => {
     const reachedCount = projects.filter(
-      (p) => STAGE_INDEX[p.currentStage] >= idx || p.status === 'completed',
+      (p) => (maxStageByProject.get(p.id) ?? 0) >= idx,
     ).length;
     const percent =
       totalProjects > 0 ? Math.round((reachedCount / totalProjects) * 100) : 0;
@@ -646,9 +708,7 @@ export async function getCohortDashboardData(
       totalAssistantMessages > 0
         ? Math.round((totalCoherenceOk / totalAssistantMessages) * 100)
         : 100,
-    stageCompletionCount: Number(
-      (transitionRow as Record<string, unknown> | null)?.cnt ?? 0,
-    ),
+    stageCompletionCount: totalCompletedStages,
     cheatingBlockedCount: totalCheatingBlocked,
     funnel,
   };

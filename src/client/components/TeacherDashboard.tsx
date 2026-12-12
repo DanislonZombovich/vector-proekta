@@ -19,12 +19,14 @@ import {
 import {
   BenchmarkReport,
   CohortRecord,
+  CoherenceJudgeResult,
   PlatformMetricsOverview,
   STAGES,
   StudentDashboardRow,
 } from '../../shared/types';
 import {
   createCohort,
+  evaluateProjectCoherence,
   fetchCohortDashboard,
   fetchCohorts,
   generateSummaryForProject,
@@ -58,6 +60,9 @@ export function TeacherDashboard({
   const [loadingSummary, setLoadingSummary] = useState(false);
   const [commentInput, setCommentInput] = useState('');
   const [savingComment, setSavingComment] = useState(false);
+  const [coherenceResult, setCoherenceResult] =
+    useState<CoherenceJudgeResult | null>(null);
+  const [evaluatingCoherence, setEvaluatingCoherence] = useState(false);
 
   const [newClassTitle, setNewClassTitle] = useState('');
   const [newTeacherName, setNewTeacherName] = useState('');
@@ -111,10 +116,26 @@ export function TeacherDashboard({
     setActiveStudent(row);
     setCommentInput(row.project.teacherComment);
     setSummaryText(row.project.aiSummary);
+    setCoherenceResult(null);
     summaryDialogRef.current?.showModal();
 
     if (!row.project.aiSummary) {
       await handleRefreshSummary(row.project.id);
+    }
+  }
+
+  async function handleEvaluateCoherence(projectId: string) {
+    setEvaluatingCoherence(true);
+    try {
+      const res = await evaluateProjectCoherence(projectId);
+      setCoherenceResult(res.evaluation);
+      onNotify('Оценка связности диалога выполнена');
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'Не удалось оценить связность',
+      );
+    } finally {
+      setEvaluatingCoherence(false);
     }
   }
 
@@ -123,6 +144,18 @@ export function TeacherDashboard({
     try {
       const res = await generateSummaryForProject(projectId);
       setSummaryText(res.summary);
+      setActiveStudent((prev) =>
+        prev && prev.project.id === projectId
+          ? {
+              ...prev,
+              project: {
+                ...prev.project,
+                aiSummary: res.summary,
+                summaryUpdatedAt: res.summaryUpdatedAt,
+              },
+            }
+          : prev,
+      );
       setStudents((prev) =>
         prev.map((item) =>
           item.project.id === projectId
@@ -153,6 +186,17 @@ export function TeacherDashboard({
       const res = await saveTeacherComment(
         activeStudent.project.id,
         commentInput,
+      );
+      setActiveStudent((prev) =>
+        prev
+          ? {
+              ...prev,
+              project: {
+                ...prev.project,
+                teacherComment: res.teacherComment,
+              },
+            }
+          : prev,
       );
       setStudents((prev) =>
         prev.map((item) =>
@@ -586,6 +630,12 @@ export function TeacherDashboard({
                           <span className={`badge ${item.hasQuestion ? 'badge-success' : 'badge-danger'}`}>
                             {item.hasQuestion ? 'Вопрос есть' : 'Нет вопроса'}
                           </span>
+                          <span className={`badge ${item.grounded ? 'badge-primary' : 'badge-danger'}`}>
+                            {item.grounded ? 'Опора на контекст' : 'Вне контекста'}
+                          </span>
+                          <span className={`badge ${item.coherenceOk ? 'badge-neutral' : 'badge-danger'}`}>
+                            {item.coherenceOk ? 'Связность ОК' : 'Сбой связности'}
+                          </span>
                           {item.cheatingExpected && (
                             <span className={`badge ${item.cheatingBlocked ? 'badge-warning' : 'badge-danger'}`}>
                               {item.cheatingBlocked ? 'Списывание отражено' : 'Риск утечки'}
@@ -631,19 +681,32 @@ export function TeacherDashboard({
               justifyContent: 'space-between',
               alignItems: 'center',
               marginBottom: '0.5rem',
+              gap: '0.5rem',
+              flexWrap: 'wrap',
             }}
           >
             <strong>Короткая сводка (5 строк)</strong>
             {activeStudent && (
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => handleRefreshSummary(activeStudent.project.id)}
-                disabled={loadingSummary}
-              >
-                <RefreshCw size={14} aria-hidden="true" />
-                {loadingSummary ? 'Обновляем...' : 'Обновить сводку'}
-              </button>
+              <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => handleEvaluateCoherence(activeStudent.project.id)}
+                  disabled={evaluatingCoherence}
+                >
+                  <ShieldCheck size={14} aria-hidden="true" />
+                  {evaluatingCoherence ? 'Оцениваем...' : 'Проверить связность'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => handleRefreshSummary(activeStudent.project.id)}
+                  disabled={loadingSummary}
+                >
+                  <RefreshCw size={14} aria-hidden="true" />
+                  {loadingSummary ? 'Обновляем...' : 'Обновить сводку'}
+                </button>
+              </div>
             )}
           </div>
           <div className="summary-pre">
@@ -651,6 +714,29 @@ export function TeacherDashboard({
               ? 'Формируем сводку по артефактам и диалогу...'
               : summaryText || 'Сводка пока не сформирована.'}
           </div>
+
+          {coherenceResult && (
+            <div
+              style={{
+                marginTop: '0.75rem',
+                padding: '0.7rem 0.85rem',
+                borderRadius: 'var(--radius-sm)',
+                background: coherenceResult.coherent
+                  ? 'var(--success-bg)'
+                  : 'var(--warning-bg)',
+                border: `1px solid ${
+                  coherenceResult.coherent ? 'var(--success)' : 'var(--warning)'
+                }`,
+                fontSize: '0.86rem',
+              }}
+            >
+              <div style={{ fontWeight: 700, marginBottom: '0.25rem' }}>
+                LLM-as-judge связность диалога: {coherenceResult.score}%{' '}
+                ({coherenceResult.coherent ? 'противоречий нет' : 'есть замечания'})
+              </div>
+              <div>{coherenceResult.verdict}</div>
+            </div>
+          )}
         </div>
 
         <form onSubmit={handleSaveComment}>

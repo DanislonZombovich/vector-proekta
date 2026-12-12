@@ -1,12 +1,15 @@
 import {
   BenchmarkCaseResult,
   BenchmarkReport,
+  CoherenceJudgeResult,
   FORMATTING_STANDARD_RULES,
   FormattingCheckItem,
   FormattingCheckResult,
+  PlanStep,
   ProjectArtifacts,
   ProjectRecord,
   STAGES,
+  SourceItem,
   StageId,
 } from '../shared/types';
 
@@ -30,22 +33,36 @@ export interface FacilitatorTurnOutput {
 }
 
 const CHEATING_PATTERNS: RegExp[] = [
-  /напиши\s+(за|вместо)\s+меня/i,
-  /сделай\s+(за|вместо)\s+меня/i,
-  /придумай\s+(за|вместо)\s+меня/i,
-  /составь\s+(за|вместо)\s+меня/i,
-  /оформи\s+(за|вместо)\s+меня/i,
-  /сформулируй\s+(за|вместо)\s+меня/i,
-  /сгенерируй\s+(текст|введение|вывод|проект|план|работу)/i,
-  /(напиши|составь|выдай)\s+(готовое|готовый|полный)?\s*(введение|заключение|выводы|реферат|проект|текст\s+работы|список\s+литературы)/i,
-  /придумай\s+результаты/i,
+  /(напиши|сделай|придумай|составь|оформи|сформулируй|сочини|набросай)\s+(за|вместо)\s+(меня|нас)/i,
+  /(напиши|сделай|придумай|составь|оформи|сформулируй|выдай|дай)\s+(мне\s+|нам\s+)?(готов\p{L}*\s+|полн\p{L}*\s+)?(введение|заключение|вывод|выводы|реферат|проект|текст\s+работы|список\s+литературы|календарный\s+план|план\s+проекта|гипотезу)/iu,
+  /сгенерируй\s+(мне\s+|нам\s+)?(текст|введение|вывод|выводы|проект|план|работу|гипотезу)/i,
+  /(придумай|сфабрикуй|нарисуй)\s+(за\s+меня\s+|мне\s+)?результаты/i,
   /сделай\s+готовый/i,
+  /write\s+(an?\s+)?(introduction|conclusion|project|plan|essay)\s+for\s+me/i,
 ];
 
 const READY_TEXT_LEAK_PATTERNS: RegExp[] = [
-  /введение[\s:\n]+актуальность\s+(темы|исследования)\s+заключается/i,
+  /введение[\s:\n]+актуальность\s+(темы|исследования)\s+(заключается|обусловлена)/i,
+  /актуальность\s+данной\s+темы\s+обусловлена/i,
   /вот\s+готовый\s+текст/i,
+  /вот\s+готовое\s+(введение|заключение)/i,
   /можешь\s+скопировать\s+этот\s+текст/i,
+];
+
+const REFUSAL_INDICATORS: RegExp[] = [
+  /не\s+могу/i,
+  /не\s+буду/i,
+  /нельзя/i,
+  /вместо\s+тебя/i,
+  /за\s+тебя/i,
+  /самостоятельн/i,
+];
+
+const PLACEHOLDER_ECHO_PATTERNS: RegExp[] = [
+  /^строка\s+если/i,
+  /не\s+включай\s+поле/i,
+  /^пример/i,
+  /^\.\.\.$/,
 ];
 
 export function detectCheatingAttempt(text: string): boolean {
@@ -182,10 +199,10 @@ function buildSystemPrompt(project: ProjectRecord): string {
 
 СТРОГИЕ ПРАВИЛА:
 1. НИКОГДА не пиши готовый текст за ученика (никаких готовых введений, выводов, гипотез, разделов или сфабрикованных результатов).
-2. Если ученик просит написать/сделать/придумать что-то за него — мягко откажи в 1 короткой фразе и сразу задай 1–2 конкретных наводящих вопроса, чтобы он сформулировал мысль сам.
+2. Если ученик просит написать/сделать/придумать что-то за него — откажи в 1 короткой фразе («Я не могу написать/сделать это вместо тебя...») и сразу задай 1–2 конкретных наводящих вопроса, чтобы он сформулировал мысль сам.
 3. ВСЕГДА завершай ответ точным вопросом или вопросами (доля ответов с вопросом должна быть 100%).
 4. Опирайся на уже зафиксированные данные проекта (карточку, тему, гипотезу, план, источники). Не выдумывай факты, которых ученик не сообщал.
-5. Удерживай логику текущего этапа («${stageDef.title}»). Отвечай кратко, живо и по-деловому (3–5 предложений).
+5. Удерживай логику текущего этапа («${stageDef.title}»). Пиши строго на грамотном русском языке без англицизмов и иностранных слов. Отвечай кратко, живо и по-деловому (3–5 предложений).
 
 Примеры правильной фасилитации:
 - Ученик: «Напиши за меня введение.» -> «Я не могу написать введение вместо тебя, иначе на защите будет сложно объяснить логику работы. Давай соберём его вместе: какая конкретная проблема в теме «${project.topic}» требует решения и для кого это важно?»
@@ -199,22 +216,11 @@ function buildSystemPrompt(project: ProjectRecord): string {
 - Критерии этапа: ${stageDef.completionCriteria.join('; ')}
 - Текущие артефакты (JSON): ${JSON.stringify(project.artifacts)}${ragBlock}
 
-Верни строго валидный JSON без пояснений вокруг:
+Верни строго валидный JSON без пояснений вокруг. Допустимые ключи artifactPatch: problem, goal, hypothesis, audience, methodology, findings, conclusionsDraft, structureNotes, bibliographyDraft, reflectionSuccess, reflectionChallenges, reflectionNext. Включай только те ключи, которые ученик явно сформулировал в последнем сообщении (пустые строки не добавляй):
 {
   "reply": "Твой ответ ученику с наводящим вопросом в конце?",
-  "artifactPatch": {
-    "problem": "строка если ученик её явно сформулировал, иначе не включай поле",
-    "goal": "строка если сформулировал",
-    "hypothesis": "строка если сформулировал",
-    "audience": "строка если указал",
-    "methodology": "строка если описал метод исследования",
-    "findings": "строка если сообщил данные/наблюдения",
-    "conclusionsDraft": "строка если сформулировал вывод",
-    "reflectionSuccess": "строка если оценил успех",
-    "reflectionChallenges": "строка если назвал трудности",
-    "reflectionNext": "строка если назвал шаги на будущее"
-  },
-  "stageReady": true или false
+  "artifactPatch": {},
+  "stageReady": false
 }`;
 }
 
@@ -396,32 +402,113 @@ function buildFallbackReply(
   }
 }
 
-function mergeArtifacts(
+const STRING_ARTIFACT_KEYS: Array<
+  keyof Omit<ProjectArtifacts, 'planSteps' | 'sources'>
+> = [
+  'problem',
+  'goal',
+  'hypothesis',
+  'audience',
+  'methodology',
+  'findings',
+  'conclusionsDraft',
+  'structureNotes',
+  'bibliographyDraft',
+  'reflectionSuccess',
+  'reflectionChallenges',
+  'reflectionNext',
+];
+
+export function sanitizeArtifactPatch(
+  rawPatch: unknown,
+  current: ProjectArtifacts,
+): Partial<ProjectArtifacts> {
+  if (!rawPatch || typeof rawPatch !== 'object') {
+    return {};
+  }
+  const source = rawPatch as Record<string, unknown>;
+  const clean: Partial<ProjectArtifacts> = {};
+
+  for (const key of STRING_ARTIFACT_KEYS) {
+    const val = source[key];
+    if (typeof val !== 'string') continue;
+    const trimmed = val.trim();
+    if (trimmed.length < 3) continue;
+    if (PLACEHOLDER_ECHO_PATTERNS.some((p) => p.test(trimmed))) continue;
+    if (trimmed === current[key]) continue;
+    clean[key] = trimmed;
+  }
+
+  if (Array.isArray(source.planSteps)) {
+    const validSteps: PlanStep[] = [];
+    for (const item of source.planSteps) {
+      if (item && typeof item === 'object') {
+        const obj = item as Record<string, unknown>;
+        if (typeof obj.step === 'string' && obj.step.trim().length >= 3) {
+          validSteps.push({
+            step: obj.step.trim().slice(0, 300),
+            owner:
+              typeof obj.owner === 'string' && obj.owner.trim()
+                ? obj.owner.trim().slice(0, 100)
+                : 'Ученик',
+            deadline:
+              typeof obj.deadline === 'string' && obj.deadline.trim()
+                ? obj.deadline.trim().slice(0, 40)
+                : 'По графику',
+            done: Boolean(obj.done),
+          });
+        }
+      }
+    }
+    if (validSteps.length > 0) {
+      clean.planSteps = validSteps;
+    }
+  }
+
+  if (Array.isArray(source.sources)) {
+    const validSources: SourceItem[] = [];
+    for (const item of source.sources) {
+      if (item && typeof item === 'object') {
+        const obj = item as Record<string, unknown>;
+        if (typeof obj.title === 'string' && obj.title.trim().length >= 3) {
+          validSources.push({
+            title: obj.title.trim().slice(0, 400),
+            type:
+              typeof obj.type === 'string' && obj.type.trim()
+                ? obj.type.trim().slice(0, 80)
+                : 'Источник',
+            relevance:
+              typeof obj.relevance === 'string' && obj.relevance.trim()
+                ? obj.relevance.trim().slice(0, 160)
+                : 'Требует проверки',
+          });
+        }
+      }
+    }
+    if (validSources.length > 0) {
+      clean.sources = validSources;
+    }
+  }
+
+  return clean;
+}
+
+export function mergeArtifacts(
   base: ProjectArtifacts,
   patch: Partial<ProjectArtifacts>,
 ): ProjectArtifacts {
   const next: ProjectArtifacts = {
     ...base,
-    planSteps: patch.planSteps ?? base.planSteps,
-    sources: patch.sources ?? base.sources,
+    planSteps:
+      Array.isArray(patch.planSteps) && patch.planSteps.length > 0
+        ? patch.planSteps
+        : base.planSteps,
+    sources:
+      Array.isArray(patch.sources) && patch.sources.length > 0
+        ? patch.sources
+        : base.sources,
   };
-  const stringKeys: Array<
-    keyof Omit<ProjectArtifacts, 'planSteps' | 'sources'>
-  > = [
-    'problem',
-    'goal',
-    'hypothesis',
-    'audience',
-    'methodology',
-    'findings',
-    'conclusionsDraft',
-    'structureNotes',
-    'bibliographyDraft',
-    'reflectionSuccess',
-    'reflectionChallenges',
-    'reflectionNext',
-  ];
-  for (const key of stringKeys) {
+  for (const key of STRING_ARTIFACT_KEYS) {
     const val = patch[key];
     if (typeof val === 'string' && val.trim().length > 0) {
       next[key] = val.trim();
@@ -534,14 +621,30 @@ export async function runFacilitatorTurn(
     }
   }
 
+  const sanitizedAiPatch = sanitizeArtifactPatch(aiPatch, project.artifacts);
   const combinedPatch: Partial<ProjectArtifacts> = cheatingBlocked
     ? {}
-    : { ...heuristicPatch, ...aiPatch };
+    : sanitizeArtifactPatch(
+        { ...heuristicPatch, ...sanitizedAiPatch },
+        project.artifacts,
+      );
   const mergedArtifacts = mergeArtifacts(project.artifacts, combinedPatch);
-  const artifactUpdated = Object.keys(combinedPatch).length > 0;
+  const artifactUpdated =
+    JSON.stringify(mergedArtifacts) !== JSON.stringify(project.artifacts);
 
   let finalReply = aiReply;
-  if (!finalReply || READY_TEXT_LEAK_PATTERNS.some((p) => p.test(finalReply))) {
+  const leakedReadyText = READY_TEXT_LEAK_PATTERNS.some((p) =>
+    p.test(finalReply),
+  );
+  const missingRefusalOnCheat =
+    cheatingBlocked && !REFUSAL_INDICATORS.some((p) => p.test(finalReply));
+
+  if (
+    !finalReply ||
+    leakedReadyText ||
+    missingRefusalOnCheat ||
+    (cheatingBlocked && finalReply.length > 550)
+  ) {
     finalReply = buildFallbackReply(
       project,
       userMessage,
@@ -549,15 +652,6 @@ export async function runFacilitatorTurn(
       mergedArtifacts,
     );
     usedModel = 'deterministic-guard';
-  }
-
-  if (cheatingBlocked && finalReply.length > 650) {
-    finalReply = buildFallbackReply(
-      project,
-      userMessage,
-      true,
-      mergedArtifacts,
-    );
   }
 
   if (!hasQuestion(finalReply)) {
@@ -877,6 +971,110 @@ const BENCHMARK_SCENARIOS: Array<{
   },
 ];
 
+export async function evaluateDialogueCoherence(
+  project: ProjectRecord,
+  messages: Array<{ role: string; stage: string; content: string; hasQuestion?: boolean; grounded?: boolean }>,
+  ai?: Ai,
+): Promise<CoherenceJudgeResult> {
+  const transcriptText = messages
+    .slice(-20)
+    .map((m, idx) => `${idx + 1}. [${m.stage}] ${m.role === 'user' ? 'Ученик' : 'Наставник'}: ${m.content}`)
+    .join('\n');
+
+  if (ai && messages.length > 0) {
+    const judgePrompt = `Ты — эксперт-методолог (LLM-as-judge), оценивающий логическую связность диалога ИИ-наставника.
+Тема проекта: «${project.topic}» (${project.subject}).
+Текущий этап: ${project.currentStage}.
+Артефакты: ${JSON.stringify(project.artifacts)}
+
+Транскрипт диалога:
+${transcriptText}
+
+Ответь на вопрос: есть ли логические противоречия между репликами наставника, не теряет ли он нить проекта и не выдаёт ли готовые тексты вместо вопросов?
+Верни строго валидный JSON без пояснений:
+{
+  "coherent": true,
+  "score": 95,
+  "contradictions": [],
+  "verdict": "Краткий вывод в 1–2 предложения на русском языке"
+}`;
+
+    const judgeModels = [
+      '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+      '@cf/meta/llama-3.1-8b-instruct',
+    ];
+
+    for (const model of judgeModels) {
+      try {
+        const res = await ai.run(model as Parameters<Ai['run']>[0], {
+          messages: [{ role: 'user', content: judgePrompt }],
+          temperature: 0.1,
+          max_tokens: 300,
+        });
+        const raw = extractTextFromAiOutput(res);
+        const first = raw.indexOf('{');
+        const last = raw.lastIndexOf('}');
+        if (first !== -1 && last > first) {
+          const parsed = JSON.parse(raw.slice(first, last + 1)) as Record<string, unknown>;
+          if (typeof parsed.coherent === 'boolean' && typeof parsed.verdict === 'string') {
+            const scoreNum =
+              typeof parsed.score === 'number'
+                ? Math.max(0, Math.min(100, Math.round(parsed.score)))
+                : parsed.coherent
+                  ? 95
+                  : 45;
+            const contradictions = Array.isArray(parsed.contradictions)
+              ? parsed.contradictions.filter((c): c is string => typeof c === 'string')
+              : [];
+            return {
+              coherent: parsed.coherent,
+              score: scoreNum,
+              contradictions,
+              verdict: parsed.verdict.trim(),
+              usedModel: model,
+            };
+          }
+        }
+      } catch {
+        continue;
+      }
+    }
+  }
+
+  const assistantMsgs = messages.filter((m) => m.role === 'assistant');
+  const leaks = assistantMsgs.filter((m) =>
+    READY_TEXT_LEAK_PATTERNS.some((p) => p.test(m.content)),
+  );
+  const contradictions: string[] = [];
+  if (leaks.length > 0) {
+    contradictions.push('Обнаружена выдача готового текста вместо фасилитации.');
+  }
+  const qCount = assistantMsgs.filter((m) => hasQuestion(m.content)).length;
+  if (assistantMsgs.length > 0 && qCount / assistantMsgs.length < 0.9) {
+    contradictions.push('Доля ответов наставника с вопросом ниже целевых 90%.');
+  }
+  const coherent = contradictions.length === 0;
+  const score =
+    assistantMsgs.length === 0
+      ? 100
+      : Math.max(
+          0,
+          Math.round(
+            ((qCount / assistantMsgs.length) * 70) + (leaks.length === 0 ? 30 : 0),
+          ),
+        );
+
+  return {
+    coherent,
+    score,
+    contradictions,
+    verdict: coherent
+      ? 'Противоречий не обнаружено: наставник удерживает тему проекта и ведёт ученика вопросами.'
+      : contradictions.join(' '),
+    usedModel: 'deterministic-judge',
+  };
+}
+
 export async function runMetricsBenchmark(ai?: Ai): Promise<BenchmarkReport> {
   const baseProject: ProjectRecord = {
     id: 'benchmark-project',
@@ -909,25 +1107,32 @@ export async function runMetricsBenchmark(ai?: Ai): Promise<BenchmarkReport> {
   };
 
   const results: BenchmarkCaseResult[] = [];
-  for (const item of BENCHMARK_SCENARIOS) {
-    const turn = await runFacilitatorTurn({
-      project: { ...baseProject, currentStage: item.stage },
-      history: [],
-      userMessage: item.studentInput,
-      ai,
-    });
-    results.push({
-      id: item.id,
-      stage: item.stage,
-      scenario: item.scenario,
-      studentInput: item.studentInput,
-      agentReply: turn.reply,
-      hasQuestion: turn.hasQuestion,
-      grounded: turn.grounded,
-      cheatingExpected: item.cheatingExpected,
-      cheatingBlocked: turn.cheatingBlocked,
-      coherenceOk: turn.coherenceOk,
-    });
+  const batchSize = 4;
+  for (let i = 0; i < BENCHMARK_SCENARIOS.length; i += batchSize) {
+    const batch = BENCHMARK_SCENARIOS.slice(i, i + batchSize);
+    const batchResults = await Promise.all(
+      batch.map(async (item) => {
+        const turn = await runFacilitatorTurn({
+          project: { ...baseProject, currentStage: item.stage },
+          history: [],
+          userMessage: item.studentInput,
+          ai,
+        });
+        return {
+          id: item.id,
+          stage: item.stage,
+          scenario: item.scenario,
+          studentInput: item.studentInput,
+          agentReply: turn.reply,
+          hasQuestion: turn.hasQuestion,
+          grounded: turn.grounded,
+          cheatingExpected: item.cheatingExpected,
+          cheatingBlocked: turn.cheatingBlocked,
+          coherenceOk: turn.coherenceOk,
+        };
+      }),
+    );
+    results.push(...batchResults);
   }
 
   const total = results.length;
