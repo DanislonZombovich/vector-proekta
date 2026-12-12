@@ -125,7 +125,7 @@ export function changeProjectStage(
 export function saveProjectArtifacts(
   projectId: string,
   patch: Partial<ProjectArtifacts>,
-): Promise<{ artifacts: ProjectArtifacts }> {
+): Promise<{ artifacts: ProjectArtifacts; checklist?: StageChecklist }> {
   return requestJson(`/api/projects/${encodeURIComponent(projectId)}/artifacts`, {
     method: 'PATCH',
     body: JSON.stringify(patch),

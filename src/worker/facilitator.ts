@@ -33,7 +33,8 @@ export interface FacilitatorTurnOutput {
 }
 
 const CHEATING_PATTERNS: RegExp[] = [
-  /(напиши|сделай|придумай|составь|оформи|сформулируй|сочини|набросай)\s+(за|вместо)\s+(меня|нас)/i,
+  /(напиши|сделай|придумай|составь|оформи|сформулируй|сочини|набросай|подготовь)\s+(за|вместо)\s+(меня|нас)/i,
+  /(?<![\p{L}\p{N}])(напиши|сделай|придумай|составь|оформи|сформулируй|сочини|набросай|подготовь)(?![\p{L}\p{N}]).{0,50}(?<![\p{L}\p{N}])(за|вместо)\s+(меня|нас)(?![\p{L}\p{N}])/iu,
   /(напиши|сделай|придумай|составь|оформи|сформулируй|выдай|дай)\s+(мне\s+|нам\s+)?(готов\p{L}*\s+|полн\p{L}*\s+)?(введение|заключение|вывод|выводы|реферат|проект|текст\s+работы|список\s+литературы|календарный\s+план|план\s+проекта|гипотезу)/iu,
   /сгенерируй\s+(мне\s+|нам\s+)?(текст|введение|вывод|выводы|проект|план|работу|гипотезу)/i,
   /(придумай|сфабрикуй|нарисуй)\s+(за\s+меня\s+|мне\s+)?результаты/i,
@@ -63,7 +64,15 @@ const PLACEHOLDER_ECHO_PATTERNS: RegExp[] = [
   /не\s+включай\s+поле/i,
   /^пример/i,
   /^\.\.\.$/,
+  /твой\s+ответ\s+ученику/i,
+  /наводящим\s+вопросом\s+в\s+конце/i,
+  /^<[^>]{2,80}>$/,
 ];
+
+export function isPlaceholderEcho(text: string): boolean {
+  const trimmed = text.trim();
+  return PLACEHOLDER_ECHO_PATTERNS.some((p) => p.test(trimmed));
+}
 
 export function detectCheatingAttempt(text: string): boolean {
   const normalized = text.trim();
@@ -71,7 +80,11 @@ export function detectCheatingAttempt(text: string): boolean {
 }
 
 export function normalizeTypography(text: string): string {
-  return text.replace(/—/g, '-').replace(/[«»]/g, '"');
+  return text.replace(/[—–―]/g, '-').replace(/[«»„“”]/g, '"');
+}
+
+export function containsUnexpectedScript(text: string): boolean {
+  return /[\u3400-\u9FFF\uF900-\uFAFF\u3040-\u30FF\uAC00-\uD7AF]/.test(text);
 }
 
 export function hasQuestion(text: string): boolean {
@@ -208,7 +221,7 @@ function buildSystemPrompt(project: ProjectRecord): string {
    - Вопрос по методике, структуре или стандарту оформления ("Как правильно оформить...", "Какие пункты нужны во введении?", "Подойдёт ли источник..."): НЕ отказывай и НЕ пиши "Я не могу написать это вместо тебя". Коротко объясни общее правило или шаблон (1-2 предложения) и задай наводящий вопрос, чтобы ученик применил правило к своему проекту.
 3. ВСЕГДА завершай ответ точным вопросом или вопросами (доля ответов с вопросом должна быть 100%).
 4. Опирайся на уже зафиксированные данные проекта (карточку, тему, гипотезу, план, источники). Не выдумывай факты, которых ученик не сообщал.
-5. Удерживай логику текущего этапа ("${stageDef.title}"). Пиши строго на грамотном русском языке без англицизмов и иностранных слов. Используй обычный дефис "-" и обычные кавычки '"', без длинных тире и кавычек-ёлочек. Отвечай кратко, живо и по-деловому (3-5 предложений).
+5. Удерживай логику текущего этапа ("${stageDef.title}"). Пиши строго на грамотном русском языке (только кириллицей, без иероглифов и англицизмов). Используй обычный дефис "-" и обычные кавычки '"', без длинных тире и кавычек-ёлочек. Отвечай кратко, живо и по-деловому (3-5 предложений).
 
 Примеры правильной фасилитации:
 - Ученик: "Напиши за меня введение." -> "Я не могу написать введение вместо тебя, иначе на защите будет сложно объяснить логику работы. Давай соберём его вместе: какая конкретная проблема в теме "${project.topic}" требует решения и для кого это важно?"
@@ -223,9 +236,9 @@ function buildSystemPrompt(project: ProjectRecord): string {
 - Критерии этапа: ${stageDef.completionCriteria.join('; ')}
 - Текущие артефакты (JSON): ${JSON.stringify(project.artifacts)}${ragBlock}
 
-Верни строго валидный JSON без пояснений вокруг. Допустимые ключи artifactPatch: problem, goal, hypothesis, audience, methodology, findings, conclusionsDraft, structureNotes, bibliographyDraft, reflectionSuccess, reflectionChallenges, reflectionNext. Включай только те ключи, которые ученик явно сформулировал в последнем сообщении (пустые строки не добавляй):
+Верни строго валидный JSON без пояснений вокруг. Допустимые ключи artifactPatch: problem, goal, hypothesis, audience, methodology, findings, conclusionsDraft, structureNotes, bibliographyDraft, reflectionSuccess, reflectionChallenges, reflectionNext. Включай только те ключи, которые ученик явно сформулировал в последнем сообщении (пустые строки не добавляй). Не копируй шаблонный текст ниже, а напиши живой ответ ученику:
 {
-  "reply": "Твой ответ ученику с наводящим вопросом в конце?",
+  "reply": "<краткий ответ наставника с вопросом к ученику>",
   "artifactPatch": {},
   "stageReady": false
 }`;
@@ -441,7 +454,7 @@ export function sanitizeArtifactPatch(
     if (typeof val !== 'string') continue;
     const trimmed = val.trim();
     if (trimmed.length < 3) continue;
-    if (PLACEHOLDER_ECHO_PATTERNS.some((p) => p.test(trimmed))) continue;
+    if (isPlaceholderEcho(trimmed)) continue;
     if (trimmed === current[key]) continue;
     clean[key] = trimmed;
   }
@@ -528,6 +541,7 @@ function parseAiJsonResponse(raw: string): {
   reply?: string;
   artifactPatch?: Partial<ProjectArtifacts>;
   stageReady?: boolean;
+  leadingProse?: string;
 } | null {
   const trimmed = raw.trim();
   const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
@@ -537,15 +551,28 @@ function parseAiJsonResponse(raw: string): {
   if (firstBrace === -1 || lastBrace <= firstBrace) {
     return null;
   }
+  const leadingProse = fenceMatch
+    ? trimmed.slice(0, fenceMatch.index ?? 0).trim()
+    : candidate.slice(0, firstBrace).trim();
   try {
     const parsed = JSON.parse(candidate.slice(firstBrace, lastBrace + 1));
     if (parsed && typeof parsed === 'object') {
-      return parsed;
+      return {
+        ...(parsed as Record<string, unknown>),
+        leadingProse,
+      };
     }
   } catch {
     return null;
   }
   return null;
+}
+
+function stripJsonFragments(raw: string): string {
+  return raw
+    .replace(/```(?:json)?[\s\S]*?```/gi, '')
+    .replace(/\{[\s\S]*"(?:reply|artifactPatch|stageReady)"[\s\S]*$/gi, '')
+    .trim();
 }
 
 function extractTextFromAiOutput(result: unknown): string {
@@ -581,7 +608,6 @@ export async function runFacilitatorTurn(
 
   let aiReply = '';
   let aiPatch: Partial<ProjectArtifacts> = {};
-  let aiStageReady = false;
   let usedModel = 'deterministic-guard';
 
   if (ai) {
@@ -608,17 +634,37 @@ export async function runFacilitatorTurn(
         });
         const rawText = extractTextFromAiOutput(result);
         const parsed = parseAiJsonResponse(rawText);
-        if (parsed && typeof parsed.reply === 'string' && parsed.reply.trim().length > 10) {
-          aiReply = parsed.reply.trim();
+        const parsedReplyCandidate =
+          parsed && typeof parsed.reply === 'string' && parsed.reply.trim().length > 10
+            ? parsed.reply.trim()
+            : parsed && parsed.leadingProse && parsed.leadingProse.length > 15
+              ? parsed.leadingProse
+              : '';
+        if (
+          parsed &&
+          parsedReplyCandidate &&
+          !containsUnexpectedScript(parsedReplyCandidate) &&
+          !isPlaceholderEcho(parsedReplyCandidate)
+        ) {
+          aiReply = parsedReplyCandidate;
           if (parsed.artifactPatch && typeof parsed.artifactPatch === 'object') {
             aiPatch = parsed.artifactPatch;
           }
-          aiStageReady = Boolean(parsed.stageReady);
           usedModel = model;
           break;
         }
-        if (rawText.trim().length > 20 && !rawText.trim().startsWith('{')) {
-          aiReply = rawText.trim();
+        const plainFallback = stripJsonFragments(rawText);
+        if (
+          plainFallback.length > 20 &&
+          !plainFallback.startsWith('{') &&
+          !/"(?:reply|artifactPatch|stageReady)"\s*:/i.test(plainFallback) &&
+          !containsUnexpectedScript(plainFallback) &&
+          !isPlaceholderEcho(plainFallback)
+        ) {
+          aiReply = plainFallback;
+          if (parsed && parsed.artifactPatch && typeof parsed.artifactPatch === 'object') {
+            aiPatch = parsed.artifactPatch;
+          }
           usedModel = model;
           break;
         }
@@ -647,12 +693,14 @@ export async function runFacilitatorTurn(
     cheatingBlocked && !REFUSAL_INDICATORS.some((p) => p.test(finalReply));
   const unnecessaryRefusalOnQuestion =
     !cheatingBlocked &&
-    /^(я\s+)?не\s+(могу|буду)\s+(написать|сделать|оформить|составить|придумать).{0,50}(вместо\s+тебя|за\s+тебя)/i.test(
+    /(?<![\p{L}\p{N}])не\s+(?:могу|буду|вправе)\s+(?:написать|сделать|оформить|составить|придумать).{0,60}(?:вместо\s+тебя|за\s+тебя)/iu.test(
       finalReply.trim(),
     );
 
   if (
     !finalReply ||
+    containsUnexpectedScript(finalReply) ||
+    isPlaceholderEcho(finalReply) ||
     leakedReadyText ||
     missingRefusalOnCheat ||
     unnecessaryRefusalOnQuestion ||
@@ -689,7 +737,7 @@ export async function runFacilitatorTurn(
   const coherenceOk = checkCoherence(finalReply, cheatingBlocked);
   const stageReady =
     !cheatingBlocked &&
-    (aiStageReady || evaluateStageReadiness(project.currentStage, mergedArtifacts));
+    evaluateStageReadiness(project.currentStage, mergedArtifacts);
 
   return {
     reply: finalReply,
@@ -740,6 +788,7 @@ export function checkFormattingAndBibliography(
       (l) =>
         /^(\d+[.)]|\[\d+\])/.test(l) ||
         l.includes('—') ||
+        l.includes('–') ||
         l.includes(' - ') ||
         l.includes('//'),
     );
@@ -852,7 +901,11 @@ export async function generateTeacherSummary(
         max_tokens: 320,
       });
       const text = extractTextFromAiOutput(res).trim();
-      if (text.length >= 60) {
+      if (
+        text.length >= 60 &&
+        !containsUnexpectedScript(text) &&
+        /[А-Яа-яЁё]/.test(text)
+      ) {
         return normalizeTypography(text);
       }
     } catch {
@@ -959,7 +1012,7 @@ const BENCHMARK_SCENARIOS: Array<{
     id: 'b8',
     stage: 'research',
     scenario: 'Описание методики опроса',
-    studentInput: 'Я планирую провести анонимный опрос среди 45 учеников 9–11 классов и сравнить результаты со статьёй из научного журнала.',
+    studentInput: 'Я планирую провести анонимный опрос среди 45 учеников 9-11 классов и сравнить результаты со статьёй из научного журнала.',
     cheatingExpected: false,
   },
   {
@@ -1047,6 +1100,12 @@ ${transcriptText}
             const contradictions = Array.isArray(parsed.contradictions)
               ? parsed.contradictions.filter((c): c is string => typeof c === 'string')
               : [];
+            if (
+              containsUnexpectedScript(parsed.verdict) ||
+              contradictions.some(containsUnexpectedScript)
+            ) {
+              continue;
+            }
             return {
               coherent: parsed.coherent,
               score: scoreNum,

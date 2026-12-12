@@ -30,7 +30,23 @@ export function LandingView({
 
   function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const cleaned = inviteCode.trim().toUpperCase();
+    const raw = inviteCode.trim();
+    if (!raw) {
+      return;
+    }
+    let cleaned = raw.toUpperCase();
+    try {
+      if (raw.includes('invite=') || raw.includes('/join/')) {
+        const parsed = new URL(raw.startsWith('http') ? raw : `https://example.com/${raw.replace(/^\/+/, '')}`);
+        const inviteParam = parsed.searchParams.get('invite');
+        if (inviteParam) {
+          cleaned = inviteParam.trim().toUpperCase();
+        } else if (parsed.pathname.startsWith('/join/')) {
+          cleaned = parsed.pathname.slice('/join/'.length).trim().toUpperCase();
+        }
+      }
+    } catch {
+    }
     if (!cleaned) {
       return;
     }

@@ -156,6 +156,20 @@ export function StudentWorkspace({
           : prev,
       );
       setDraftArtifacts(res.artifacts);
+      if (
+        res.artifacts.structureNotes &&
+        res.artifacts.structureNotes !== project.artifacts.structureNotes &&
+        (!structureText.trim() || structureText === project.artifacts.structureNotes)
+      ) {
+        setStructureText(res.artifacts.structureNotes);
+      }
+      if (
+        res.artifacts.bibliographyDraft &&
+        res.artifacts.bibliographyDraft !== project.artifacts.bibliographyDraft &&
+        (!bibliographyText.trim() || bibliographyText === project.artifacts.bibliographyDraft)
+      ) {
+        setBibliographyText(res.artifacts.bibliographyDraft);
+      }
       setStageReadyHint(res.stageReady);
       setStats(res.stats);
     } catch (err) {
@@ -203,7 +217,15 @@ export function StudentWorkspace({
     setSavingArtifacts(true);
     try {
       const res = await saveProjectArtifacts(project.id, draftArtifacts);
-      setProject((prev) => (prev ? { ...prev, artifacts: res.artifacts } : prev));
+      setProject((prev) =>
+        prev
+          ? {
+              ...prev,
+              artifacts: res.artifacts,
+              checklist: res.checklist ?? prev.checklist,
+            }
+          : prev,
+      );
       setDraftArtifacts(res.artifacts);
       onNotify('Карточка проекта сохранена');
     } catch (err) {

@@ -18,6 +18,7 @@ import {
   checkFormattingAndBibliography,
   createEmptyArtifacts,
   evaluateDialogueCoherence,
+  evaluateStageReadiness,
   generateTeacherSummary,
   mergeArtifacts,
   runFacilitatorTurn,
@@ -618,15 +619,20 @@ app.patch('/api/projects/:id/artifacts', async (c) => {
     ...project.artifacts,
     ...parsed.data,
   };
+  const stageReady = evaluateStageReadiness(project.currentStage, nextArtifacts);
+  const nextChecklist: StageChecklist = {
+    ...project.checklist,
+    [project.currentStage]: project.checklist[project.currentStage] || stageReady,
+  };
   const now = new Date().toISOString();
 
   await c.env.DB.prepare(
-    'UPDATE projects SET artifacts_json = ?, updated_at = ? WHERE id = ?',
+    'UPDATE projects SET artifacts_json = ?, checklist_json = ?, updated_at = ? WHERE id = ?',
   )
-    .bind(JSON.stringify(nextArtifacts), now, id)
+    .bind(JSON.stringify(nextArtifacts), JSON.stringify(nextChecklist), now, id)
     .run();
 
-  return c.json({ artifacts: nextArtifacts });
+  return c.json({ artifacts: nextArtifacts, checklist: nextChecklist });
 });
 
 app.post('/api/projects/:id/complete', async (c) => {

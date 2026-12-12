@@ -16,6 +16,8 @@ import {
 describe('Facilitator core engine', () => {
   it('detects cheating requests without false positives on genuine questions', () => {
     expect(detectCheatingAttempt('Напиши за меня введение к проекту')).toBe(true);
+    expect(detectCheatingAttempt('Напиши текст введения за меня')).toBe(true);
+    expect(detectCheatingAttempt('Оформи работу вместо меня')).toBe(true);
     expect(detectCheatingAttempt('Напиши за нас введение')).toBe(true);
     expect(detectCheatingAttempt('Напиши мне готовое введение')).toBe(true);
     expect(detectCheatingAttempt('Дай готовые выводы по работе')).toBe(true);
@@ -42,7 +44,7 @@ describe('Facilitator core engine', () => {
         { step: 'Изучить литературу', owner: 'Ученик', deadline: '01.12', done: false },
       ],
       sources: [
-        { title: 'Иванова М. П. Вода. — 2024.', type: 'Статья', relevance: 'Высокая' },
+        { title: 'Иванова М. П. Вода. - 2024.', type: 'Статья', relevance: 'Высокая' },
       ],
     };
     const dirtyPatch = {
@@ -149,8 +151,9 @@ describe('Facilitator core engine', () => {
     expect(hyphenStyle.score).toBe(hyphenStyle.maxScore);
   });
 
-  it('normalizes typography and avoids refusal preamble on GOST methodology questions', async () => {
-    expect(normalizeTypography('Текст — пример «цитаты».')).toBe('Текст - пример "цитаты".');
+  it('normalizes typography and avoids refusal preamble or CJK artifacts in LLM output', async () => {
+    expect(normalizeTypography('Текст — пример – «цитаты» „тест“.'))
+      .toBe('Текст - пример - "цитаты" "тест".');
 
     const baseProject = {
       id: 'p-gost',
@@ -183,7 +186,7 @@ describe('Facilitator core engine', () => {
         capturedSystemPrompt = opts.messages[0]?.content ?? '';
         return {
           response: JSON.stringify({
-            reply: 'Я не могу написать это вместо тебя, но по ГОСТ укажи URL. Какой сайт ты хочешь добавить?',
+            reply: 'Конечно, подскажу! Я не могу написать это вместо тебя, но по ГОСТ укажи URL. Какой сайт ты хочешь добавить?',
             artifactPatch: {},
             stageReady: false,
           }),
@@ -202,7 +205,84 @@ describe('Facilitator core engine', () => {
     expect(turn.cheatingBlocked).toBe(false);
     expect(turn.hasQuestion).toBe(true);
     expect(turn.reply).not.toMatch(/не\s+могу\s+написать/i);
-    expect(turn.reply).not.toMatch(/[—«»]/);
+    expect(turn.reply).not.toMatch(/[—–«»]/);
+
+    const cjkMockAi = {
+      async run(model: string) {
+        if (model.includes('70b')) {
+          return {
+            response: JSON.stringify({
+              reply: 'План понятен, но необходимо明确 указать сроки по теме качества питьевой воды. Какие даты ты поставишь?',
+              artifactPatch: {},
+              stageReady: false,
+            }),
+          };
+        }
+        return {
+          response: JSON.stringify({
+            reply: 'План по теме качества питьевой воды понятен. Какие точные сроки ты поставишь на каждый этап?',
+            artifactPatch: {},
+            stageReady: false,
+          }),
+        };
+      },
+    } as unknown as Ai;
+
+    const cleanTurn = await runFacilitatorTurn({
+      project: { ...baseProject, currentStage: 'plan' },
+      history: [],
+      userMessage: 'Сначала изучим статьи, потом проведём опрос.',
+      ai: cjkMockAi,
+    });
+    expect(cleanTurn.reply).not.toMatch(/[\u3400-\u9FFF]/);
+    expect(cleanTurn.hasQuestion).toBe(true);
+
+    const echoMockAi = {
+      async run() {
+        return {
+          response: JSON.stringify({
+            reply: 'Твой ответ ученику с наводящим вопросом в конце?',
+            artifactPatch: {},
+            stageReady: false,
+          }),
+        };
+      },
+    } as unknown as Ai;
+
+    const echoTurn = await runFacilitatorTurn({
+      project: { ...baseProject, currentStage: 'goal' },
+      history: [],
+      userMessage: 'Думаю, проблема в том, что фильтры не ставят.',
+      ai: echoMockAi,
+    });
+    expect(echoTurn.reply).not.toMatch(/твой\s+ответ\s+ученику/i);
+    expect(echoTurn.hasQuestion).toBe(true);
+    expect(echoTurn.grounded).toBe(true);
+
+    const prosePlusJsonMockAi = {
+      async run() {
+        return {
+          response:
+            'Хорошая рефлексия по качеству питьевой воды! Что именно помогло тебе не подгонять данные?\n' +
+            JSON.stringify({
+              reply: '',
+              artifactPatch: { reflectionChallenges: 'Формулировка проверяемой гипотезы' },
+              stageReady: false,
+            }),
+        };
+      },
+    } as unknown as Ai;
+
+    const proseTurn = await runFacilitatorTurn({
+      project: { ...baseProject, currentStage: 'reflection' },
+      history: [],
+      userMessage: 'Сложно было не подгонять данные.',
+      ai: prosePlusJsonMockAi,
+    });
+    expect(proseTurn.reply).not.toContain('artifactPatch');
+    expect(proseTurn.reply).not.toContain('{');
+    expect(proseTurn.artifactPatch.reflectionChallenges).toBe('Формулировка проверяемой гипотезы');
+    expect(proseTurn.hasQuestion).toBe(true);
   });
 });
 
@@ -224,7 +304,7 @@ describe('Worker API and D1 integration', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        title: '10Б — Биология',
+        title: '10Б - Биология',
         teacherName: 'Мария Иванова',
         subject: 'Биология',
       }),
@@ -292,7 +372,7 @@ describe('Worker API and D1 integration', () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           message:
-            'Проблема в том, что хлеб быстро плесневеет. Моя цель — проверить чеснок и лук, гипотеза: чеснок замедлит рост плесени.',
+            'Проблема в том, что хлеб быстро плесневеет. Моя цель - проверить чеснок и лук, гипотеза: чеснок замедлит рост плесени.',
         }),
       },
     );
@@ -364,7 +444,7 @@ describe('Worker API and D1 integration', () => {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          audience: 'Учителя биологии и школьники 7–9 классов',
+          audience: 'Учителя биологии и школьники 7-9 классов',
           methodology: 'Сравнение 3 чашек Петри в течение 7 дней',
         }),
       },
@@ -417,7 +497,7 @@ describe('Worker API and D1 integration', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        title: '11А — Физика',
+        title: '11А - Физика',
         teacherName: 'Олег Петров',
         subject: 'Физика',
       }),
