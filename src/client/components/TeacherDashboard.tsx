@@ -369,8 +369,18 @@ export function TeacherDashboard({
                 <HelpCircle size={15} color="var(--success)" aria-hidden="true" />
                 Доля ответов с вопросом
               </div>
-              <div className="metric-value" style={{ color: 'var(--success)' }}>
-                {metrics.questionRate}%
+              <div
+                className="metric-value"
+                style={{
+                  color:
+                    metrics.questionRate === null
+                      ? 'var(--text-muted)'
+                      : 'var(--success)',
+                }}
+              >
+                {metrics.questionRate === null
+                  ? 'Нет данных'
+                  : `${metrics.questionRate}%`}
               </div>
               <div className="hint">Целевой порог наставника: ≥ 90%</div>
             </article>
@@ -380,7 +390,19 @@ export function TeacherDashboard({
                 <ShieldCheck size={15} color="var(--primary)" aria-hidden="true" />
                 Опора на контекст проекта
               </div>
-              <div className="metric-value">{metrics.groundedRate}%</div>
+              <div
+                className="metric-value"
+                style={{
+                  color:
+                    metrics.groundedRate === null
+                      ? 'var(--text-muted)'
+                      : undefined,
+                }}
+              >
+                {metrics.groundedRate === null
+                  ? 'Нет данных'
+                  : `${metrics.groundedRate}%`}
+              </div>
               <div className="hint">Ссылки на карточку и тему ученика</div>
             </article>
 
@@ -478,7 +500,14 @@ export function TeacherDashboard({
               </tr>
             </thead>
             <tbody>
-              {students.map((row) => {
+              {students.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="hint" style={{ textAlign: 'center', padding: '1.25rem' }}>
+                    В этом классе пока нет зарегистрированных учеников. Отправьте им ссылку-приглашение выше.
+                  </td>
+                </tr>
+              ) : (
+                students.map((row) => {
                 const stageDef =
                   STAGES.find((s) => s.id === row.project.currentStage) ??
                   STAGES[0];
@@ -541,7 +570,8 @@ export function TeacherDashboard({
                     </td>
                   </tr>
                 );
-              })}
+              })
+              )}
             </tbody>
           </table>
         </div>

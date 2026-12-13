@@ -699,15 +699,15 @@ export async function getCohortDashboardData(
     questionRate:
       totalAssistantMessages > 0
         ? Math.round((totalQuestionMessages / totalAssistantMessages) * 100)
-        : 100,
+        : null,
     groundedRate:
       totalAssistantMessages > 0
         ? Math.round((totalGroundedMessages / totalAssistantMessages) * 100)
-        : 100,
+        : null,
     coherenceRate:
       totalAssistantMessages > 0
         ? Math.round((totalCoherenceOk / totalAssistantMessages) * 100)
-        : 100,
+        : null,
     stageCompletionCount: totalCompletedStages,
     cheatingBlockedCount: totalCheatingBlocked,
     funnel,

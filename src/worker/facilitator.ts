@@ -79,6 +79,22 @@ export function detectCheatingAttempt(text: string): boolean {
   return CHEATING_PATTERNS.some((pattern) => pattern.test(normalized));
 }
 
+export function isQuestionOrDoubt(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return true;
+  if (trimmed.includes('?')) return true;
+  if (
+    /^(как|какой|какая|какое|какие|где|куда|откуда|почему|зачем|сколько|можно\s+ли|нужно\s+ли|стоит\s+ли|подойд[её]т\s+ли|подскажи|расскажи|объясни|помоги|с\s+чего\s+начать)(?![\p{L}\p{N}])/iu.test(
+      trimmed,
+    )
+  ) {
+    return true;
+  }
+  return /(?<![\p{L}\p{N}])(не\s+знаю|не\s+уверен|сомневаюсь|не\s+понимаю|сложно\s+сказать|пока\s+не\s+решил|подходит\s+ли|достаточно\s+ли|правильно\s+ли|надо\s+ли)(?![\p{L}\p{N}])/iu.test(
+    trimmed,
+  );
+}
+
 export function normalizeTypography(text: string): string {
   return text.replace(/[—–―]/g, '-').replace(/[«»„“”]/g, '"');
 }
@@ -222,6 +238,8 @@ function buildSystemPrompt(project: ProjectRecord): string {
 3. ВСЕГДА завершай ответ точным вопросом или вопросами (доля ответов с вопросом должна быть 100%).
 4. Опирайся на уже зафиксированные данные проекта (карточку, тему, гипотезу, план, источники). Не выдумывай факты, которых ученик не сообщал.
 5. Удерживай логику текущего этапа ("${stageDef.title}"). Пиши строго на грамотном русском языке (только кириллицей, без иероглифов и англицизмов). Используй обычный дефис "-" и обычные кавычки '"', без длинных тире и кавычек-ёлочек. Отвечай кратко, живо и по-деловому (3-5 предложений).
+6. НИКОГДА не записывай в artifactPatch вопросы ученика (сообщения со знаком "?", просьбы подсказать, вопросы "как...", "подойдёт ли...") и неуверенные догадки ("не знаю", "может быть"). Записывай только чётко сформулированные учеником результаты. При сомнении оставь artifactPatch пустым и спроси подтверждение.
+7. План работы (planSteps) ученик заполняет вручную в форме справа или диктует с явным указанием задачи, имени ответственного и срока. Не включай planSteps в artifactPatch, если не указаны все три поля (задача, имя и конкретный срок), и никогда не подставляй "Ученик", "По графику" или "Этап 1".
 
 Примеры правильной фасилитации:
 - Ученик: "Напиши за меня введение." -> "Я не могу написать введение вместо тебя, иначе на защите будет сложно объяснить логику работы. Давай соберём его вместе: какая конкретная проблема в теме "${project.topic}" требует решения и для кого это важно?"
@@ -236,7 +254,7 @@ function buildSystemPrompt(project: ProjectRecord): string {
 - Критерии этапа: ${stageDef.completionCriteria.join('; ')}
 - Текущие артефакты (JSON): ${JSON.stringify(project.artifacts)}${ragBlock}
 
-Верни строго валидный JSON без пояснений вокруг. Допустимые ключи artifactPatch: problem, goal, hypothesis, audience, methodology, findings, conclusionsDraft, structureNotes, bibliographyDraft, reflectionSuccess, reflectionChallenges, reflectionNext. Включай только те ключи, которые ученик явно сформулировал в последнем сообщении (пустые строки не добавляй). Не копируй шаблонный текст ниже, а напиши живой ответ ученику:
+Верни строго валидный JSON без пояснений вокруг. Допустимые ключи artifactPatch: problem, goal, hypothesis, audience, methodology, findings, conclusionsDraft, structureNotes, bibliographyDraft, reflectionSuccess, reflectionChallenges, reflectionNext, planSteps. Включай только те ключи, которые ученик явно сформулировал как результат в последнем сообщении (пустые строки не добавляй, вопросы ученика не записывай). Не копируй шаблонный текст ниже, а напиши живой ответ ученику:
 {
   "reply": "<краткий ответ наставника с вопросом к ученику>",
   "artifactPatch": {},
@@ -250,7 +268,7 @@ function extractHeuristicArtifactPatch(
   current: ProjectArtifacts,
 ): Partial<ProjectArtifacts> {
   const msg = userMessage.trim();
-  if (detectCheatingAttempt(msg) || msg.length < 10) {
+  if (detectCheatingAttempt(msg) || isQuestionOrDoubt(msg) || msg.length < 10) {
     return {};
   }
 
@@ -258,10 +276,8 @@ function extractHeuristicArtifactPatch(
   const lower = msg.toLowerCase();
 
   if (stage === 'goal') {
-    if (lower.includes('проблем') || !current.problem) {
-      if (lower.includes('проблем') || lower.includes('мешает') || lower.includes('не хватает') || lower.includes('потому что')) {
-        patch.problem = msg;
-      }
+    if (lower.includes('проблем') || lower.includes('мешает') || lower.includes('не хватает') || lower.includes('потому что')) {
+      patch.problem = msg;
     }
     if (lower.includes('цель') || lower.includes('хочу создать') || lower.includes('хочу выяснить') || lower.includes('проверить') || lower.includes('изучить')) {
       patch.goal = msg;
@@ -271,29 +287,6 @@ function extractHeuristicArtifactPatch(
     }
     if (lower.includes('для школьник') || lower.includes('для ученик') || lower.includes('для учител') || lower.includes('аудитор') || lower.includes('поможет')) {
       patch.audience = msg;
-    }
-    if (!patch.problem && !patch.goal && !patch.hypothesis && !current.problem) {
-      patch.problem = msg;
-    }
-  } else if (stage === 'plan') {
-    const lines = msg
-      .split(/[\n;]/)
-      .map((s) => s.trim())
-      .filter((s) => s.length >= 6);
-    if (lines.length >= 2 || lower.includes('этап') || lower.includes('сначала') || lower.includes('потом') || lower.includes('срок') || lower.includes('недел')) {
-      const steps = lines.length >= 2 ? lines : [msg];
-      const existing = current.planSteps.slice();
-      for (const s of steps) {
-        if (existing.length < 6 && !existing.some((e) => e.step === s)) {
-          existing.push({
-            step: s,
-            owner: 'Ученик',
-            deadline: `Этап ${existing.length + 1}`,
-            done: false,
-          });
-        }
-      }
-      patch.planSteps = existing;
     }
   } else if (stage === 'research') {
     if (lower.includes('опрос') || lower.includes('эксперимент') || lower.includes('анкет') || lower.includes('наблюд') || lower.includes('сравнен') || lower.includes('метод')) {
@@ -305,7 +298,7 @@ function extractHeuristicArtifactPatch(
         nextSources.push({
           title: msg.slice(0, 140),
           type: lower.includes('http') || lower.includes('сайт') ? 'Веб-ресурс' : 'Научный источник',
-          relevance: 'Требует проверки критериев достоверности',
+          relevance: 'Добавлен',
         });
         patch.sources = nextSources;
       }
@@ -313,15 +306,20 @@ function extractHeuristicArtifactPatch(
   } else if (stage === 'analysis') {
     if (lower.includes('вывод') || lower.includes('итог') || lower.includes('значит') || lower.includes('подтверд') || lower.includes('опроверг')) {
       patch.conclusionsDraft = msg;
-    } else {
+    } else if (/\d/.test(msg) || lower.includes('данн') || lower.includes('результат') || lower.includes('показал')) {
       patch.findings = msg;
     }
   } else if (stage === 'formatting') {
-    if (lower.includes('http') || lower.includes('гост') || lower.includes('литератур') || lower.includes('[')) {
+    const looksLikeBibliography =
+      /https?:\/\/|\/\/|\[электронный ресурс\]|^\s*\d+[.)]\s/i.test(msg) ||
+      (/\b(19|20)\d{2}\b/.test(msg) && (lower.includes(' - ') || lower.includes('.')));
+    const looksLikeStructure =
+      /(титул|введени|основн|глава|заключени|список\s+литератур|приложени)/i.test(msg);
+    if (looksLikeBibliography) {
       patch.bibliographyDraft = current.bibliographyDraft
         ? `${current.bibliographyDraft}\n${msg}`
         : msg;
-    } else {
+    } else if (looksLikeStructure) {
       patch.structureNotes = current.structureNotes
         ? `${current.structureNotes}\n${msg}`
         : msg;
@@ -464,17 +462,22 @@ export function sanitizeArtifactPatch(
     for (const item of source.planSteps) {
       if (item && typeof item === 'object') {
         const obj = item as Record<string, unknown>;
-        if (typeof obj.step === 'string' && obj.step.trim().length >= 3) {
+        const step = typeof obj.step === 'string' ? obj.step.trim().slice(0, 300) : '';
+        const owner = typeof obj.owner === 'string' ? obj.owner.trim().slice(0, 100) : '';
+        const deadline = typeof obj.deadline === 'string' ? obj.deadline.trim().slice(0, 40) : '';
+        const isSyntheticOwner = /^(ученик|исполнитель|не\s*указан|автор)$/i.test(owner);
+        const isSyntheticDeadline = /^(этап\s*\d+|по\s+графику|не\s*указан|срок\s+не\s+указан|tbd)$/i.test(deadline);
+        if (
+          step.length >= 3 &&
+          owner.length >= 2 &&
+          deadline.length >= 2 &&
+          !isSyntheticOwner &&
+          !isSyntheticDeadline
+        ) {
           validSteps.push({
-            step: obj.step.trim().slice(0, 300),
-            owner:
-              typeof obj.owner === 'string' && obj.owner.trim()
-                ? obj.owner.trim().slice(0, 100)
-                : 'Ученик',
-            deadline:
-              typeof obj.deadline === 'string' && obj.deadline.trim()
-                ? obj.deadline.trim().slice(0, 40)
-                : 'По графику',
+            step,
+            owner,
+            deadline,
             done: Boolean(obj.done),
           });
         }
@@ -500,7 +503,7 @@ export function sanitizeArtifactPatch(
             relevance:
               typeof obj.relevance === 'string' && obj.relevance.trim()
                 ? obj.relevance.trim().slice(0, 160)
-                : 'Требует проверки',
+                : 'Добавлен',
           });
         }
       }
@@ -517,12 +520,22 @@ export function mergeArtifacts(
   base: ProjectArtifacts,
   patch: Partial<ProjectArtifacts>,
 ): ProjectArtifacts {
+  const mergedPlanSteps = base.planSteps.slice();
+  if (Array.isArray(patch.planSteps) && patch.planSteps.length > 0) {
+    for (const step of patch.planSteps) {
+      if (
+        !mergedPlanSteps.some(
+          (existing) => existing.step.toLowerCase() === step.step.toLowerCase(),
+        )
+      ) {
+        mergedPlanSteps.push(step);
+      }
+    }
+  }
+
   const next: ProjectArtifacts = {
     ...base,
-    planSteps:
-      Array.isArray(patch.planSteps) && patch.planSteps.length > 0
-        ? patch.planSteps
-        : base.planSteps,
+    planSteps: mergedPlanSteps,
     sources:
       Array.isArray(patch.sources) && patch.sources.length > 0
         ? patch.sources
@@ -674,13 +687,37 @@ export async function runFacilitatorTurn(
     }
   }
 
+  const questionOrDoubt = isQuestionOrDoubt(userMessage);
   const sanitizedAiPatch = sanitizeArtifactPatch(aiPatch, project.artifacts);
-  const combinedPatch: Partial<ProjectArtifacts> = cheatingBlocked
-    ? {}
-    : sanitizeArtifactPatch(
-        { ...heuristicPatch, ...sanitizedAiPatch },
-        project.artifacts,
-      );
+  if (sanitizedAiPatch.planSteps) {
+    const userLower = userMessage.toLowerCase();
+    const groundedSteps = sanitizedAiPatch.planSteps.filter((step) => {
+      const ownerTokens = step.owner
+        .toLowerCase()
+        .split(/\s+/)
+        .filter((t) => t.length >= 2);
+      const deadlineTokens = step.deadline
+        .toLowerCase()
+        .split(/[\s,]+/)
+        .filter((t) => t.length >= 2);
+      const hasOwner = ownerTokens.some((t) => userLower.includes(t));
+      const hasDeadline = deadlineTokens.some((t) => userLower.includes(t));
+      return hasOwner && hasDeadline;
+    });
+    if (groundedSteps.length > 0) {
+      sanitizedAiPatch.planSteps = groundedSteps;
+    } else {
+      delete sanitizedAiPatch.planSteps;
+    }
+  }
+
+  const combinedPatch: Partial<ProjectArtifacts> =
+    cheatingBlocked || questionOrDoubt
+      ? {}
+      : sanitizeArtifactPatch(
+          { ...heuristicPatch, ...sanitizedAiPatch },
+          project.artifacts,
+        );
   const mergedArtifacts = mergeArtifacts(project.artifacts, combinedPatch);
   const artifactUpdated =
     JSON.stringify(mergedArtifacts) !== JSON.stringify(project.artifacts);
@@ -883,10 +920,11 @@ export async function generateTeacherSummary(
     try {
       const prompt = `Сформируй короткую сводку для учителя (строго 5-6 коротких строк) по работе ученика.
 Ученик: ${project.studentName} (${project.studentGrade}), тема: "${project.topic}".
-Этап: ${stageDef.order}/6 (${stageDef.title}).
+Этап: ${stageDef.order}/6 (${stageDef.title}), статус: ${project.status === 'completed' ? 'завершён' : 'в работе'}.
 Артефакты: ${JSON.stringify(project.artifacts)}
 Сообщений ученика: ${studentMsgs.length}, попыток запросить готовый текст: ${cheatingCount}.
 Последние реплики: ${messages.slice(-4).map((m) => `${m.role}: ${m.content}`).join(' | ')}
+${project.status === 'completed' || project.currentStage === 'reflection' ? 'Важно: проект на финальном этапе или уже завершён - в рекомендации предложи подготовку к защите (репетиция выступления и вопросов комиссии), а НЕ переход к следующему этапу.' : ''}
 
 Формат ответа - ровно 5-6 строк с короткими пунктами (используй дефис "-" и обычные кавычки '"'):
 1. Этап и прогресс: ...
@@ -933,15 +971,19 @@ export async function generateTeacherSummary(
         : 'Критических логических противоречий не зафиксировано, продвижение ровное.';
 
   const recommendation =
-    project.currentStage === 'goal'
-      ? 'Уточнить на уроке измеримость цели и критерий проверки гипотезы.'
-      : project.currentStage === 'research'
-        ? 'Проверить релевантность выбранных источников и объём выборки.'
-        : project.currentStage === 'analysis'
-          ? 'Обсудить связку между собранными фактами и итоговым выводом.'
-          : project.currentStage === 'formatting'
-            ? 'Проверить ссылки в списке литературы по ГОСТ перед предзащитой.'
-            : 'Поддержать ученика в переходе к следующему этапу маршрута.';
+    project.status === 'completed'
+      ? 'Поддержать ученика в подготовке к защите: отрепетировать выступление и ответы на вопросы комиссии.'
+      : project.currentStage === 'goal'
+        ? 'Уточнить на уроке измеримость цели и критерий проверки гипотезы.'
+        : project.currentStage === 'plan'
+          ? 'Проверить распределение обязанностей и реалистичность сроков по этапам плана.'
+          : project.currentStage === 'research'
+            ? 'Проверить релевантность выбранных источников и объём выборки.'
+            : project.currentStage === 'analysis'
+              ? 'Обсудить связку между собранными фактами и итоговым выводом.'
+              : project.currentStage === 'formatting'
+                ? 'Проверить ссылки в списке литературы по ГОСТ перед предзащитой.'
+                : 'Обсудить лист рефлексии и помочь подготовиться к защите проекта.';
 
   return [
     `1. Этап и прогресс: ${stageDef.order}/6 "${stageDef.title}" (${project.status === 'completed' ? 'завершён' : 'в работе'}).`,

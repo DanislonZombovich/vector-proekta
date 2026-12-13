@@ -5,7 +5,9 @@ import {
   createEmptyArtifacts,
   detectCheatingAttempt,
   evaluateDialogueCoherence,
+  generateTeacherSummary,
   hasQuestion,
+  isQuestionOrDoubt,
   mergeArtifacts,
   normalizeTypography,
   runFacilitatorTurn,
@@ -284,6 +286,134 @@ describe('Facilitator core engine', () => {
     expect(proseTurn.artifactPatch.reflectionChallenges).toBe('Формулировка проверяемой гипотезы');
     expect(proseTurn.hasQuestion).toBe(true);
   });
+
+  it('never writes questions or doubts into artifacts and rejects synthetic plan defaults', async () => {
+    expect(isQuestionOrDoubt('Как оформить сайт в списке литературы?')).toBe(true);
+    expect(isQuestionOrDoubt('Хочу исследовать тему, но не знаю с чего начать.')).toBe(true);
+    expect(isQuestionOrDoubt('Проблема: школьники пьют мало воды из-за очередей в столовой.')).toBe(false);
+
+    const formattingProject = {
+      id: 'p-fmt',
+      cohortId: 'c1',
+      studentName: 'Тест',
+      studentGrade: '10А',
+      topic: 'Вода в школе',
+      subject: 'Экология',
+      currentStage: 'formatting' as const,
+      status: 'active' as const,
+      artifacts: {
+        ...createEmptyArtifacts(),
+        bibliographyDraft: '1. Иванова М. П. Вода // Экология. - 2024.',
+      },
+      checklist: {
+        goal: true,
+        plan: true,
+        research: true,
+        analysis: true,
+        formatting: false,
+        reflection: false,
+      },
+      teacherComment: '',
+      aiSummary: '',
+      summaryUpdatedAt: '',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    const roguePatchAi = {
+      async run() {
+        return {
+          response: JSON.stringify({
+            reply: 'Укажите название сайта, URL и дату обращения. Какой сайт ты хочешь добавить?',
+            artifactPatch: {
+              bibliographyDraft: 'Как оформить сайт в списке литературы?',
+            },
+            stageReady: false,
+          }),
+        };
+      },
+    } as unknown as Ai;
+
+    const questionTurn = await runFacilitatorTurn({
+      project: formattingProject,
+      history: [],
+      userMessage: 'Как оформить сайт в списке литературы?',
+      ai: roguePatchAi,
+    });
+    expect(questionTurn.artifactUpdated).toBe(false);
+    expect(questionTurn.artifactPatch).toEqual({});
+
+    const noHeuristicTurn = await runFacilitatorTurn({
+      project: formattingProject,
+      history: [],
+      userMessage: 'Как оформить сайт в списке литературы?',
+    });
+    expect(noHeuristicTurn.artifactUpdated).toBe(false);
+    expect(noHeuristicTurn.artifactPatch).toEqual({});
+
+    const badPlanSanitized = sanitizeArtifactPatch(
+      {
+        planSteps: [
+          { step: 'Изучить статьи', owner: 'Ученик', deadline: 'Этап 1', done: false },
+          { step: 'Сделать презентацию', owner: 'Ученик', deadline: 'По графику', done: false },
+          { step: 'Провести опрос', owner: 'Анна', deadline: 'до 20.12', done: false },
+        ],
+      },
+      createEmptyArtifacts(),
+    );
+    expect(badPlanSanitized.planSteps).toHaveLength(1);
+    expect(badPlanSanitized.planSteps?.[0]).toEqual({
+      step: 'Провести опрос',
+      owner: 'Анна',
+      deadline: 'до 20.12',
+      done: false,
+    });
+
+    const planProject = {
+      ...formattingProject,
+      currentStage: 'plan' as const,
+      artifacts: {
+        ...createEmptyArtifacts(),
+        planSteps: [
+          { step: 'Изучить литературу', owner: 'Иван', deadline: '10.12', done: false },
+        ],
+      },
+    };
+
+    const ungroundedPlanAi = {
+      async run() {
+        return {
+          response: JSON.stringify({
+            reply: 'Хорошее начало плана по воде! Кто именно проведёт опрос и к какому числу?',
+            artifactPatch: {
+              planSteps: [
+                { step: 'Провести опрос', owner: 'Борис', deadline: '30.12', done: false },
+              ],
+            },
+            stageReady: false,
+          }),
+        };
+      },
+    } as unknown as Ai;
+
+    const freeformPlanTurn = await runFacilitatorTurn({
+      project: planProject,
+      history: [],
+      userMessage: 'Сначала изучим статьи, потом сделаем опрос в школе.',
+      ai: ungroundedPlanAi,
+    });
+    expect(freeformPlanTurn.artifactPatch.planSteps).toBeUndefined();
+
+    const completedSummary = await generateTeacherSummary(
+      { ...formattingProject, currentStage: 'reflection', status: 'completed' },
+      [
+        { role: 'user', content: 'Готово', cheatingBlocked: false, hasQuestion: false },
+        { role: 'assistant', content: 'Что получилось лучше всего?', cheatingBlocked: false, hasQuestion: true },
+      ],
+    );
+    expect(completedSummary).toContain('подготовке к защите');
+    expect(completedSummary).not.toContain('переходе к следующему этапу');
+  });
 });
 
 describe('Worker API and D1 integration', () => {
@@ -315,6 +445,23 @@ describe('Worker API and D1 integration', () => {
     };
     const inviteCode = cohortPayload.cohort.code;
     expect(inviteCode).toMatch(/^CLS-/);
+
+    const emptyDashRes = await SELF.fetch(
+      `https://example.com/api/cohorts/${inviteCode}/dashboard`,
+    );
+    expect(emptyDashRes.status).toBe(200);
+    const emptyDashData = (await emptyDashRes.json()) as {
+      metrics: {
+        totalProjects: number;
+        questionRate: number | null;
+        groundedRate: number | null;
+        coherenceRate: number | null;
+      };
+    };
+    expect(emptyDashData.metrics.totalProjects).toBe(0);
+    expect(emptyDashData.metrics.questionRate).toBeNull();
+    expect(emptyDashData.metrics.groundedRate).toBeNull();
+    expect(emptyDashData.metrics.coherenceRate).toBeNull();
 
     const badJoin = await SELF.fetch('https://example.com/api/projects/join', {
       method: 'POST',

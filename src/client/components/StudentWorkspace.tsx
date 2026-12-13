@@ -68,7 +68,7 @@ export function StudentWorkspace({
   const [savingArtifacts, setSavingArtifacts] = useState(false);
 
   const [newStepText, setNewStepText] = useState('');
-  const [newStepOwner, setNewStepOwner] = useState('Ученик');
+  const [newStepOwner, setNewStepOwner] = useState('');
   const [newStepDeadline, setNewStepDeadline] = useState('');
 
   const [newSourceTitle, setNewSourceTitle] = useState('');
@@ -94,6 +94,7 @@ export function StudentWorkspace({
       setDraftArtifacts(res.project.artifacts);
       setStructureText(res.project.artifacts.structureNotes);
       setBibliographyText(res.project.artifacts.bibliographyDraft);
+      setNewStepOwner((prev) => prev || res.project.studentName);
       setError('');
       onProjectLoaded?.({
         projectId: res.project.id,
@@ -241,15 +242,23 @@ export function StudentWorkspace({
       ...draftArtifacts.planSteps,
       {
         step: newStepText.trim(),
-        owner: newStepOwner.trim() || 'Ученик',
-        deadline: newStepDeadline.trim() || 'По графику',
+        owner: newStepOwner.trim() || project.studentName,
+        deadline: newStepDeadline.trim() || 'Срок не указан',
         done: false,
       },
     ];
     try {
       const res = await saveProjectArtifacts(project.id, { planSteps: nextSteps });
       setDraftArtifacts(res.artifacts);
-      setProject((prev) => (prev ? { ...prev, artifacts: res.artifacts } : prev));
+      setProject((prev) =>
+        prev
+          ? {
+              ...prev,
+              artifacts: res.artifacts,
+              checklist: res.checklist ?? prev.checklist,
+            }
+          : prev,
+      );
       setNewStepText('');
       setNewStepDeadline('');
       onNotify('Шаг добавлен в план');
@@ -291,13 +300,21 @@ export function StudentWorkspace({
       {
         title: newSourceTitle.trim(),
         type: newSourceType,
-        relevance: 'Проверено учеником',
+        relevance: 'Добавлен',
       },
     ];
     try {
       const res = await saveProjectArtifacts(project.id, { sources: nextSources });
       setDraftArtifacts(res.artifacts);
-      setProject((prev) => (prev ? { ...prev, artifacts: res.artifacts } : prev));
+      setProject((prev) =>
+        prev
+          ? {
+              ...prev,
+              artifacts: res.artifacts,
+              checklist: res.checklist ?? prev.checklist,
+            }
+          : prev,
+      );
       setNewSourceTitle('');
       onNotify('Источник добавлен в список');
     } catch (err) {
@@ -668,7 +685,7 @@ export function StudentWorkspace({
               </h3>
               {draftArtifacts.planSteps.length === 0 ? (
                 <p className="hint" style={{ marginBottom: '0.75rem' }}>
-                  Шаги пока не добавлены. Опиши этапы в чате или добавь вручную ниже.
+                  Шаги пока не добавлены. Обсуди этапы с наставником и добавь шаги с ответственным и сроком ниже.
                 </p>
               ) : (
                 <ul className="checklist" style={{ marginBottom: '1rem' }}>
@@ -740,6 +757,7 @@ export function StudentWorkspace({
                     type="text"
                     value={newStepOwner}
                     onChange={(e) => setNewStepOwner(e.target.value)}
+                    placeholder="Имя ответственного"
                   />
                 </div>
                 <div className="form-group" style={{ marginBottom: 0 }}>

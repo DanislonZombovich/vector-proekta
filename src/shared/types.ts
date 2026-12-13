@@ -252,9 +252,9 @@ export interface FunnelStepMetric {
 export interface PlatformMetricsOverview {
   totalProjects: number;
   totalAssistantMessages: number;
-  questionRate: number;
-  groundedRate: number;
-  coherenceRate: number;
+  questionRate: number | null;
+  groundedRate: number | null;
+  coherenceRate: number | null;
   stageCompletionCount: number;
   cheatingBlockedCount: number;
   funnel: FunnelStepMetric[];
