@@ -265,10 +265,10 @@ describe('Facilitator core engine', () => {
       async run() {
         return {
           response:
-            'Хорошая рефлексия по качеству питьевой воды! Что именно помогло тебе не подгонять данные?\n' +
+            'Хороший вывод по качеству питьевой воды! Какие цифры это подтверждают?\n' +
             JSON.stringify({
               reply: '',
-              artifactPatch: { reflectionChallenges: 'Формулировка проверяемой гипотезы' },
+              artifactPatch: { conclusionsDraft: 'Угольный фильтр снизил мутность воды' },
               stageReady: false,
             }),
         };
@@ -276,14 +276,14 @@ describe('Facilitator core engine', () => {
     } as unknown as Ai;
 
     const proseTurn = await runFacilitatorTurn({
-      project: { ...baseProject, currentStage: 'reflection' },
+      project: { ...baseProject, currentStage: 'analysis' },
       history: [],
-      userMessage: 'Сложно было не подгонять данные.',
+      userMessage: 'Фильтр снизил мутность на 40 процентов.',
       ai: prosePlusJsonMockAi,
     });
     expect(proseTurn.reply).not.toContain('artifactPatch');
     expect(proseTurn.reply).not.toContain('{');
-    expect(proseTurn.artifactPatch.reflectionChallenges).toBe('Формулировка проверяемой гипотезы');
+    expect(proseTurn.artifactPatch.conclusionsDraft).toBe('Угольный фильтр снизил мутность воды');
     expect(proseTurn.hasQuestion).toBe(true);
   });
 
@@ -413,6 +413,50 @@ describe('Facilitator core engine', () => {
     );
     expect(completedSummary).toContain('подготовке к защите');
     expect(completedSummary).not.toContain('переходе к следующему этапу');
+
+    const reflectionProject = {
+      ...formattingProject,
+      currentStage: 'reflection' as const,
+      artifacts: {
+        ...formattingProject.artifacts,
+        hypothesis: 'Угольный фильтр задержит 75% частиц.',
+        reflectionSuccess: 'Провели 15 точных замеров.',
+        reflectionChallenges: 'Сложно было откалибровать весы.',
+        reflectionNext: 'Сначала проверю оборудование.',
+      },
+    };
+    const rogueReflectionAi = {
+      async run() {
+        return {
+          response: JSON.stringify({
+            reply: 'Твоя тема - Вода в школе, гипотеза - 75%. Что изменилось в твоём подходе к работе?',
+            artifactPatch: {
+              reflectionSuccess: 'Напомни, пожалуйста, тему моего проекта и исходную гипотезу',
+            },
+            stageReady: false,
+          }),
+        };
+      },
+    } as unknown as Ai;
+
+    const reflectionTurn = await runFacilitatorTurn({
+      project: reflectionProject,
+      history: [],
+      userMessage: 'Напомни, пожалуйста, тему моего проекта и исходную гипотезу',
+      ai: rogueReflectionAi,
+    });
+    expect(reflectionTurn.artifactUpdated).toBe(false);
+    expect(reflectionTurn.artifactPatch).toEqual({});
+
+    const reflectionFallbackTurn = await runFacilitatorTurn({
+      project: reflectionProject,
+      history: [],
+      userMessage: 'Напомни, пожалуйста, тему моего проекта и исходную гипотезу',
+    });
+    expect(reflectionFallbackTurn.artifactUpdated).toBe(false);
+    expect(reflectionFallbackTurn.artifactPatch).toEqual({});
+    expect(reflectionFallbackTurn.reply).toContain('Вода в школе');
+    expect(reflectionFallbackTurn.reply).toContain('75%');
   });
 });
 
@@ -626,6 +670,53 @@ describe('Worker API and D1 integration', () => {
     expect(completeRes.status).toBe(200);
     const completeData = (await completeRes.json()) as { status: string };
     expect(completeData.status).toBe('completed');
+
+    await SELF.fetch(`https://example.com/api/projects/${projectId}/stage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetStage: 'reflection', markCurrentComplete: false }),
+    });
+    await SELF.fetch(`https://example.com/api/projects/${projectId}/artifacts`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        reflectionSuccess: 'Собрали контрольные образцы.',
+        reflectionChallenges: 'Долго ждали роста плесени.',
+        reflectionNext: 'Сделаю замер влажности.',
+      }),
+    });
+    const reminderChatRes = await SELF.fetch(
+      `https://example.com/api/projects/${projectId}/chat`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: 'Напомни, пожалуйста, тему моего проекта и исходную гипотезу',
+        }),
+      },
+    );
+    expect(reminderChatRes.status).toBe(200);
+    const afterReloadRes = await SELF.fetch(
+      `https://example.com/api/projects/${projectId}`,
+    );
+    const afterReloadData = (await afterReloadRes.json()) as {
+      project: {
+        artifacts: {
+          reflectionSuccess: string;
+          reflectionChallenges: string;
+          reflectionNext: string;
+        };
+      };
+    };
+    expect(afterReloadData.project.artifacts.reflectionSuccess).toBe(
+      'Собрали контрольные образцы.',
+    );
+    expect(afterReloadData.project.artifacts.reflectionChallenges).toBe(
+      'Долго ждали роста плесени.',
+    );
+    expect(afterReloadData.project.artifacts.reflectionNext).toBe(
+      'Сделаю замер влажности.',
+    );
 
     const evalRes = await SELF.fetch(
       `https://example.com/api/projects/${projectId}/evaluate-coherence`,

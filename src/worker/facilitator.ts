@@ -84,7 +84,7 @@ export function isQuestionOrDoubt(text: string): boolean {
   if (!trimmed) return true;
   if (trimmed.includes('?')) return true;
   if (
-    /^(как|какой|какая|какое|какие|где|куда|откуда|почему|зачем|сколько|можно\s+ли|нужно\s+ли|стоит\s+ли|подойд[её]т\s+ли|подскажи|расскажи|объясни|помоги|с\s+чего\s+начать)(?![\p{L}\p{N}])/iu.test(
+    /^(как|какой|какая|какое|какие|где|куда|откуда|почему|зачем|сколько|можно\s+ли|нужно\s+ли|стоит\s+ли|подойд[её]т\s+ли|подскажи|расскажи|объясни|помоги|напомни|повтори|скажи|проверь|оцени|с\s+чего\s+начать)(?![\p{L}\p{N}])/iu.test(
       trimmed,
     )
   ) {
@@ -238,8 +238,8 @@ function buildSystemPrompt(project: ProjectRecord): string {
 3. ВСЕГДА завершай ответ точным вопросом или вопросами (доля ответов с вопросом должна быть 100%).
 4. Опирайся на уже зафиксированные данные проекта (карточку, тему, гипотезу, план, источники). Не выдумывай факты, которых ученик не сообщал.
 5. Удерживай логику текущего этапа ("${stageDef.title}"). Пиши строго на грамотном русском языке (только кириллицей, без иероглифов и англицизмов). Используй обычный дефис "-" и обычные кавычки '"', без длинных тире и кавычек-ёлочек. Отвечай кратко, живо и по-деловому (3-5 предложений).
-6. НИКОГДА не записывай в artifactPatch вопросы ученика (сообщения со знаком "?", просьбы подсказать, вопросы "как...", "подойдёт ли...") и неуверенные догадки ("не знаю", "может быть"). Записывай только чётко сформулированные учеником результаты. При сомнении оставь artifactPatch пустым и спроси подтверждение.
-7. План работы (planSteps) ученик заполняет вручную в форме справа или диктует с явным указанием задачи, имени ответственного и срока. Не включай planSteps в artifactPatch, если не указаны все три поля (задача, имя и конкретный срок), и никогда не подставляй "Ученик", "По графику" или "Этап 1".
+6. НИКОГДА не записывай в artifactPatch вопросы ученика (сообщения со знаком "?", просьбы напомнить/подсказать, вопросы "как...", "подойдёт ли...") и неуверенные догадки ("не знаю", "может быть"). Записывай только чётко сформулированные учеником результаты. При сомнении оставь artifactPatch пустым и спроси подтверждение.
+7. План работы (planSteps) и лист рефлексии ученик заполняет вручную в форме справа (для плана допустимы шаги из чата только с явным указанием задачи, имени ответственного и срока, без подстановок "Ученик", "По графику" или "Этап 1"; поля рефлексии из чата не перезаписывай).
 
 Примеры правильной фасилитации:
 - Ученик: "Напиши за меня введение." -> "Я не могу написать введение вместо тебя, иначе на защите будет сложно объяснить логику работы. Давай соберём его вместе: какая конкретная проблема в теме "${project.topic}" требует решения и для кого это важно?"
@@ -254,7 +254,7 @@ function buildSystemPrompt(project: ProjectRecord): string {
 - Критерии этапа: ${stageDef.completionCriteria.join('; ')}
 - Текущие артефакты (JSON): ${JSON.stringify(project.artifacts)}${ragBlock}
 
-Верни строго валидный JSON без пояснений вокруг. Допустимые ключи artifactPatch: problem, goal, hypothesis, audience, methodology, findings, conclusionsDraft, structureNotes, bibliographyDraft, reflectionSuccess, reflectionChallenges, reflectionNext, planSteps. Включай только те ключи, которые ученик явно сформулировал как результат в последнем сообщении (пустые строки не добавляй, вопросы ученика не записывай). Не копируй шаблонный текст ниже, а напиши живой ответ ученику:
+Верни строго валидный JSON без пояснений вокруг. Допустимые ключи artifactPatch: problem, goal, hypothesis, audience, methodology, findings, conclusionsDraft, structureNotes, bibliographyDraft, planSteps. Поля рефлексии ученик сохраняет вручную через форму справа, из чата их не возвращай. Включай только те ключи, которые ученик явно сформулировал как результат в последнем сообщении (пустые строки не добавляй, вопросы ученика не записывай). Не копируй шаблонный текст ниже, а напиши живой ответ ученику:
 {
   "reply": "<краткий ответ наставника с вопросом к ученику>",
   "artifactPatch": {},
@@ -323,14 +323,6 @@ function extractHeuristicArtifactPatch(
       patch.structureNotes = current.structureNotes
         ? `${current.structureNotes}\n${msg}`
         : msg;
-    }
-  } else if (stage === 'reflection') {
-    if (lower.includes('сложн') || lower.includes('трудн') || lower.includes('ошиб')) {
-      patch.reflectionChallenges = msg;
-    } else if (lower.includes('в следующ') || lower.includes('улучш') || lower.includes('будущ')) {
-      patch.reflectionNext = msg;
-    } else {
-      patch.reflectionSuccess = msg;
     }
   }
 
@@ -412,6 +404,9 @@ function buildFallbackReply(
       return `На этапе оформления проекта "${topic}" проверяем структуру и список литературы по требованиям. Вставь структуру разделов или черновик списка литературы в чекер справа (или сюда) - какой раздел вызывает больше всего сомнений?`;
     }
     case 'reflection': {
+      if (lower.includes('напомн') || lower.includes('гипотез') || lower.includes('тем')) {
+        return `Тема твоего проекта - "${topic}", а исходная гипотеза: "${mergedArtifacts.hypothesis || 'пока не заполнена в карточке'}". Что из этого оказалось самым важным при подведении итогов и какой вывод ты бы вынес на защиту?`;
+      }
       if (!mergedArtifacts.reflectionSuccess) {
         return `Мы на финальном шаге проекта "${topic}". Что в этом исследовании получилось лучше всего и каким навыком (поиск источников, проверка логики, планирование) ты теперь владеешь увереннее?`;
       }
@@ -712,12 +707,15 @@ export async function runFacilitatorTurn(
   }
 
   const combinedPatch: Partial<ProjectArtifacts> =
-    cheatingBlocked || questionOrDoubt
+    cheatingBlocked || questionOrDoubt || project.currentStage === 'reflection'
       ? {}
       : sanitizeArtifactPatch(
           { ...heuristicPatch, ...sanitizedAiPatch },
           project.artifacts,
         );
+  delete combinedPatch.reflectionSuccess;
+  delete combinedPatch.reflectionChallenges;
+  delete combinedPatch.reflectionNext;
   const mergedArtifacts = mergeArtifacts(project.artifacts, combinedPatch);
   const artifactUpdated =
     JSON.stringify(mergedArtifacts) !== JSON.stringify(project.artifacts);
