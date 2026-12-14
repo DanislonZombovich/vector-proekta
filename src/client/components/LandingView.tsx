@@ -16,7 +16,7 @@ interface LandingViewProps {
   onOpenJoin: (inviteCode: string) => void;
   onOpenTeacher: () => void;
   onOpenDemoStudent: () => void;
-  onResumeProject?: (projectId: string) => void;
+  onOpenProject: (projectId: string) => void;
 }
 
 export function LandingView({
@@ -24,7 +24,7 @@ export function LandingView({
   onOpenJoin,
   onOpenTeacher,
   onOpenDemoStudent,
-  onResumeProject,
+  onOpenProject,
 }: LandingViewProps) {
   const [inviteCode, setInviteCode] = useState('DEMO-10A');
 
@@ -56,7 +56,7 @@ export function LandingView({
   return (
     <div>
       <section className="hero-grid">
-        <div className="card" style={{ padding: '1.75rem' }}>
+        <div className="hero-intro">
           <span className="badge badge-primary" style={{ marginBottom: '0.9rem' }}>
             <Compass size={14} aria-hidden="true" />
             Фасилитация вместо готовых ответов
@@ -65,9 +65,9 @@ export function LandingView({
             ИИ-наставник, который ведёт ученика к собственному исследованию
           </h1>
           <p className="hero-subtitle">
-            Учитель создаёт пригласительную ссылку для класса, ученик регистрирует тему и
-            проходит все 6 этапов работы - от постановки проблемы до проверки оформления и
-            литературы по ГОСТ - через точные наводящие вопросы.
+            Учитель отправляет ссылку классу, а ученик проходит 6 этапов работы - от
+            постановки проблемы до проверки по ГОСТ - через наводящие вопросы без
+            готовых текстов для списывания.
           </p>
 
           <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
@@ -87,11 +87,11 @@ export function LandingView({
               <MessageSquareMore size={18} aria-hidden="true" />
               Открыть проект ученика (демо)
             </button>
-            {savedProject && onResumeProject && (
+            {savedProject && (
               <button
                 type="button"
                 className="btn btn-success"
-                onClick={() => onResumeProject(savedProject.projectId)}
+                onClick={() => onOpenProject(savedProject.projectId)}
               >
                 <ArrowRight size={18} aria-hidden="true" />
                 Продолжить: {savedProject.topic.slice(0, 32)}
@@ -100,18 +100,18 @@ export function LandingView({
           </div>
         </div>
 
-        <div className="card" style={{ padding: '1.75rem' }}>
-          <h2 style={{ fontSize: '1.25rem', marginBottom: '0.5rem' }}>
+        <div className="card" style={{ padding: '1.65rem' }}>
+          <h2 style={{ fontSize: '1.2rem', marginBottom: '0.45rem' }}>
             Вход ученика по приглашению учителя
           </h2>
           <p className="hint" style={{ marginBottom: '1rem' }}>
-            Перейдите по ссылке от руководителя проекта или введите код класса, чтобы
-            создать карточку проекта и начать диалог с наставником.
+            Вставьте ссылку от руководителя проекта или введите код класса, чтобы создать
+            карточку и начать работу.
           </p>
 
           <form onSubmit={handleSubmit}>
             <div className="form-group">
-              <label htmlFor="landing-invite-code">Код приглашения от учителя</label>
+              <label htmlFor="landing-invite-code">Код или ссылка приглашения</label>
               <input
                 id="landing-invite-code"
                 name="inviteCode"
@@ -125,7 +125,7 @@ export function LandingView({
                 required
               />
               <span className="hint">
-                Для ознакомления используйте готовый код класса DEMO-10A.
+                Для знакомства с платформой используйте код DEMO-10A.
               </span>
             </div>
 
@@ -138,33 +138,51 @@ export function LandingView({
         </div>
       </section>
 
-      <section aria-label="Ключевые возможности" className="steps-preview">
-        <article className="mini-card">
-          <ShieldCheck size={22} color="var(--primary)" aria-hidden="true" />
-          <h2 style={{ fontSize: '1.05rem' }}>Вопросы вместо списывания</h2>
-          <p className="hint">
-            При попытке попросить готовое введение или выводы наставник возвращает задачу
-            ученику через направляющие вопросы.
-          </p>
-        </article>
+      <section aria-label="Быстрый переход к сценариям" className="quick-links-strip">
+        <button
+          type="button"
+          className="quick-link-item"
+          onClick={() => onOpenProject('proj-ivan')}
+        >
+          <div className="quick-link-head">
+            <ShieldCheck size={18} color="var(--primary)" aria-hidden="true" />
+            <span>Проверить защиту от списывания</span>
+            <ArrowRight size={15} className="quick-link-arrow" aria-hidden="true" />
+          </div>
+          <span className="hint">
+            Диалог Ивана Белова: запрос готового введения переводится в наводящие вопросы.
+          </span>
+        </button>
 
-        <article className="mini-card">
-          <CheckCircle2 size={22} color="var(--success)" aria-hidden="true" />
-          <h2 style={{ fontSize: '1.05rem' }}>6 этапов и живая карточка</h2>
-          <p className="hint">
-            Цель, план, источники, анализ, проверка ГОСТ-оформления и рефлексия фиксируются
-            в карточке прямо по ходу диалога.
-          </p>
-        </article>
+        <button
+          type="button"
+          className="quick-link-item"
+          onClick={() => onOpenProject('proj-alisa')}
+        >
+          <div className="quick-link-head">
+            <CheckCircle2 size={18} color="var(--success)" aria-hidden="true" />
+            <span>Посмотреть карточку и ГОСТ-чекер</span>
+            <ArrowRight size={15} className="quick-link-arrow" aria-hidden="true" />
+          </div>
+          <span className="hint">
+            Проект Алисы Смирновой на 5-м этапе: структура работы и список литературы по ГОСТ.
+          </span>
+        </button>
 
-        <article className="mini-card">
-          <GraduationCap size={22} color="var(--warning)" aria-hidden="true" />
-          <h2 style={{ fontSize: '1.05rem' }}>Сводка для учителя за 10 секунд</h2>
-          <p className="hint">
-            Короткая выжимка из 5 строк показывает этап, риски, логику работы и попытки
-            запросить готовый текст без чтения всей переписки.
-          </p>
-        </article>
+        <button
+          type="button"
+          className="quick-link-item"
+          onClick={onOpenTeacher}
+        >
+          <div className="quick-link-head">
+            <GraduationCap size={18} color="var(--warning)" aria-hidden="true" />
+            <span>Открыть сводки и метрики класса</span>
+            <ArrowRight size={15} className="quick-link-arrow" aria-hidden="true" />
+          </div>
+          <span className="hint">
+            Воронка удержания, сводка в 5 строк, LLM-as-judge связность и 12 автотестов.
+          </span>
+        </button>
       </section>
     </div>
   );

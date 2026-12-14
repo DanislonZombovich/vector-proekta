@@ -579,29 +579,18 @@ export function StudentWorkspace({
         </section>
 
         <aside className="artifact-stack" aria-label="Артефакты проекта">
-          <div className="card">
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                gap: '0.5rem',
-                marginBottom: '0.6rem',
-              }}
-            >
-              <h2 style={{ fontSize: '1.05rem' }}>
-                {currentStageDef.artifactTitle}
-              </h2>
-              <span className="badge badge-neutral">
-                Этап {currentStageDef.order}/6
+          <details className="criteria-strip" open>
+            <summary className="criteria-summary">
+              <span>
+                <strong>{currentStageDef.artifactTitle}</strong>{' '}
+                <span className="hint">(критерии этапа {currentStageDef.order}/6)</span>
               </span>
-            </div>
-
-            <ul className="checklist">
+            </summary>
+            <ul className="checklist" style={{ marginTop: '0.6rem' }}>
               {currentStageDef.completionCriteria.map((criterion) => (
                 <li key={criterion}>
                   <ClipboardCheck
-                    size={16}
+                    size={15}
                     color="var(--primary)"
                     style={{ flexShrink: 0, marginTop: '2px' }}
                     aria-hidden="true"
@@ -610,7 +599,7 @@ export function StudentWorkspace({
                 </li>
               ))}
             </ul>
-          </div>
+          </details>
 
           {project.currentStage === 'goal' && (
             <form className="card" onSubmit={handleSaveArtifacts}>

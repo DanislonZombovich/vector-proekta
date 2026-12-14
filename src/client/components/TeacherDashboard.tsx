@@ -317,7 +317,7 @@ export function TeacherDashboard({
       </div>
 
       {activeCohort && (
-        <section className="card" style={{ marginBottom: '1.25rem' }}>
+        <section className="invite-strip" style={{ marginBottom: '1.25rem' }}>
           <div
             style={{
               display: 'flex',
@@ -328,7 +328,7 @@ export function TeacherDashboard({
             }}
           >
             <div>
-              <h2 style={{ fontSize: '1.05rem', marginBottom: '0.25rem' }}>
+              <h2 style={{ fontSize: '1rem', marginBottom: '0.2rem' }}>
                 Пригласительная ссылка для учеников: {activeCohort.title}
               </h2>
               <p className="hint">
@@ -362,9 +362,9 @@ export function TeacherDashboard({
       )}
 
       {metrics && (
-        <>
-          <section className="metrics-grid" aria-label="Показатели качества">
-            <article className="metric-card">
+        <section className="card" style={{ marginBottom: '1.25rem' }} aria-label="Аналитика и показатели качества">
+          <div className="metrics-strip">
+            <div className="metric-item">
               <div className="hint" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                 <HelpCircle size={15} color="var(--success)" aria-hidden="true" />
                 Доля ответов с вопросом
@@ -382,10 +382,10 @@ export function TeacherDashboard({
                   ? 'Нет данных'
                   : `${metrics.questionRate}%`}
               </div>
-              <div className="hint">Целевой порог наставника: ≥ 90%</div>
-            </article>
+              <div className="hint">Целевой порог: ≥ 90%</div>
+            </div>
 
-            <article className="metric-card">
+            <div className="metric-item">
               <div className="hint" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                 <ShieldCheck size={15} color="var(--primary)" aria-hidden="true" />
                 Опора на контекст проекта
@@ -403,34 +403,34 @@ export function TeacherDashboard({
                   ? 'Нет данных'
                   : `${metrics.groundedRate}%`}
               </div>
-              <div className="hint">Ссылки на карточку и тему ученика</div>
-            </article>
+              <div className="hint">Ссылки на карточку и тему</div>
+            </div>
 
-            <article className="metric-card">
+            <div className="metric-item">
               <div className="hint" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                 <Activity size={15} color="var(--primary)" aria-hidden="true" />
                 Закрытых этапов
               </div>
               <div className="metric-value">{metrics.stageCompletionCount}</div>
-              <div className="hint">Всего проектов в классе: {metrics.totalProjects}</div>
-            </article>
+              <div className="hint">Проектов в классе: {metrics.totalProjects}</div>
+            </div>
 
-            <article className="metric-card">
+            <div className="metric-item">
               <div className="hint" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                 <AlertTriangle size={15} color="var(--warning)" aria-hidden="true" />
-                Отражено попыток списывания
+                Попыток списывания
               </div>
               <div className="metric-value" style={{ color: 'var(--warning)' }}>
                 {metrics.cheatingBlockedCount}
               </div>
-              <div className="hint">Переведено в наводящие вопросы</div>
-            </article>
-          </section>
+              <div className="hint">Переведено в вопросы</div>
+            </div>
+          </div>
 
-          <section className="card" style={{ marginBottom: '1.25rem' }}>
+          <div className="analytics-divider">
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <BarChart3 size={18} color="var(--primary)" aria-hidden="true" />
-              <h2 style={{ fontSize: '1.05rem' }}>
+              <BarChart3 size={17} color="var(--primary)" aria-hidden="true" />
+              <h2 style={{ fontSize: '1rem' }}>
                 Воронка удержания учеников по этапам
               </h2>
             </div>
@@ -458,8 +458,8 @@ export function TeacherDashboard({
                 </div>
               ))}
             </div>
-          </section>
-        </>
+          </div>
+        </section>
       )}
 
       <section className="card" style={{ marginBottom: '1.25rem' }}>

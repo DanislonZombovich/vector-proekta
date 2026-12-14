@@ -194,7 +194,7 @@ export function App() {
             onOpenDemoStudent={() =>
               navigate({ kind: 'student', projectId: 'proj-ivan' })
             }
-            onResumeProject={(projectId) =>
+            onOpenProject={(projectId) =>
               navigate({ kind: 'student', projectId })
             }
           />
